@@ -12,8 +12,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("tetherust")
-            .with_inner_size([940.0, 650.0])
-            .with_min_inner_size([740.0, 480.0]),
+            .with_inner_size([1080.0, 740.0])
+            .with_min_inner_size([840.0, 540.0]),
         ..Default::default()
     };
 
