@@ -1,6 +1,7 @@
 mod dialogs;
 mod i18n;
 mod icon;
+mod logger;
 mod manager;
 mod model;
 mod storage;
@@ -11,6 +12,17 @@ mod wget_runner;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    logger::init();
+    logger::install_panic_hook();
+    logger::info(
+        "app",
+        &format!(
+            "Starting tetherust v{} (log file: {})",
+            env!("CARGO_PKG_VERSION"),
+            logger::log_file_path().display()
+        ),
+    );
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_app_id("tetherust")
         .with_title("tetherust")

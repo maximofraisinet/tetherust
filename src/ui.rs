@@ -1,6 +1,7 @@
 use crate::dialogs::{open_folder_in_file_manager, pick_folder_blocking};
 use crate::i18n::{self, Strings};
 use crate::icon;
+use crate::logger;
 use crate::manager::{DownloadManager, MoveDir, ValidationState};
 use crate::model::{
     DownloadItem, DownloadStatus, ExecutionMode, Language, ThemeMode, ValidationResult,
@@ -565,6 +566,19 @@ impl eframe::App for TetherustApp {
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        if footer_link_button(ui, t.app_logs_btn, &pal)
+                            .on_hover_text(format!(
+                                "{}\n{}",
+                                t.app_logs_tooltip_prefix,
+                                logger::log_file_path().display()
+                            ))
+                            .clicked()
+                        {
+                            let dir = logger::ensure_log_dir();
+                            open_folder_in_file_manager(&dir);
+                        }
+                        vertical_rule(ui, 13.0, pal.hairline);
                         if let Ok(ver) = &wget_version {
                             ui.label(
                                 RichText::new(ver)
@@ -2260,6 +2274,46 @@ fn clear_limit_icon_button(ui: &mut egui::Ui, height: f32, pal: &Palette) -> Res
         painter.line_segment([Pos2::new(c.x - r, c.y - r), Pos2::new(c.x + r, c.y + r)], stroke);
         painter.line_segment([Pos2::new(c.x - r, c.y + r), Pos2::new(c.x + r, c.y - r)], stroke);
     }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+fn footer_link_button(ui: &mut egui::Ui, label: &str, pal: &Palette) -> Response {
+    let font_id = font_sans(12.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font_id.clone(), pal.text_secondary);
+    let desired = Vec2::new(galley.size().x + 4.0, 22.0);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let text_color = if hovered {
+            pal.text_primary
+        } else {
+            pal.text_secondary
+        };
+        let painter = ui.painter();
+        let text_galley = painter.layout_no_wrap(label.to_string(), font_id, text_color);
+        let text_pos = Pos2::new(
+            rect.center().x - text_galley.size().x * 0.5,
+            rect.center().y - text_galley.size().y * 0.5,
+        );
+        painter.galley(text_pos, text_galley, text_color);
+
+        if hovered {
+            painter.line_segment(
+                [
+                    Pos2::new(rect.left() + 2.0, rect.bottom() - 2.0),
+                    Pos2::new(rect.right() - 2.0, rect.bottom() - 2.0),
+                ],
+                Stroke::new(1.0, pal.accent),
+            );
+        }
+    }
+
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }

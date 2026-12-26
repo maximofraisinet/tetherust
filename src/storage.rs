@@ -1,3 +1,4 @@
+use crate::logger;
 use crate::model::{DownloadStatus, PersistedState};
 use std::fs;
 use std::path::PathBuf;
@@ -14,7 +15,19 @@ pub fn load_state() -> PersistedState {
     let Ok(raw) = fs::read_to_string(&path) else {
         return PersistedState::default();
     };
-    let mut state: PersistedState = serde_json::from_str(&raw).unwrap_or_default();
+    let mut state: PersistedState = match serde_json::from_str(&raw) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            logger::error(
+                "storage",
+                &format!(
+                    "Failed to parse state file {}: {e}; falling back to defaults",
+                    path.display()
+                ),
+            );
+            return PersistedState::default();
+        }
+    };
 
     for item in &mut state.items {
         if let Ok(meta) = fs::metadata(item.dest_path()) {

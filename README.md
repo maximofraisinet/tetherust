@@ -18,7 +18,7 @@ Desktop download manager written in Rust on top of `wget`, built for large files
 - Lets you set an optional per-download speed cap (`MB/s` via `wget --limit-rate`) when adding or live while downloading.
 - Lets you reorder queue priority, pause/resume individually or globally, and pick the destination folder per file.
 - Saves queue state to disk (`~/.local/share/tetherust/state.json`) so interrupted downloads resume after closing or rebooting.
-- Shows live `wget` output per download.
+- Shows live `wget` output per download and writes bounded diagnostic logs to `~/.local/state/tetherust/tetherust.log` (2 MiB auto-rotation, 4 MiB max).
 - Includes light (*Parchment*) and dark (*Midnight Roast*) editorial themes, plus English (default) and Spanish UI languages.
 
 ## Requirements

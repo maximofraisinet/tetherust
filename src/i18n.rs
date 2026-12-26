@@ -20,6 +20,8 @@ pub struct Strings {
     pub stat_queued: &'static str,
     pub stat_waiting: &'static str,
     pub stat_completed: &'static str,
+    pub app_logs_btn: &'static str,
+    pub app_logs_tooltip_prefix: &'static str,
 
     // Missing wget banner
     pub wget_missing_prefix: &'static str,
@@ -117,6 +119,8 @@ const EN: Strings = Strings {
     stat_queued: "QUEUED",
     stat_waiting: "WAITING",
     stat_completed: "COMPLETED",
+    app_logs_btn: "APP LOGS",
+    app_logs_tooltip_prefix: "Open persistent log folder:",
 
     wget_missing_prefix: "WGET WAS NOT FOUND ON THIS SYSTEM:",
     wget_missing_hint: "Install it with: sudo apt install wget",
@@ -206,6 +210,8 @@ const ES: Strings = Strings {
     stat_queued: "EN COLA",
     stat_waiting: "ESPERANDO RED",
     stat_completed: "COMPLETADAS",
+    app_logs_btn: "LOGS APP",
+    app_logs_tooltip_prefix: "Abrir carpeta de logs persistentes:",
 
     wget_missing_prefix: "NO SE ENCONTRÓ WGET EN EL SISTEMA:",
     wget_missing_hint: "Instalalo con: sudo apt install wget",

@@ -1,3 +1,4 @@
+use crate::logger;
 use crate::model::{
     AppSettings, DownloadItem, DownloadStatus, ExecutionMode, PersistedState, ValidationResult,
     format_speed_limit_mbps, normalize_speed_limit_mbps, now_epoch_ms, speed_limit_to_kib,
@@ -38,6 +39,13 @@ impl DownloadManager {
     pub fn new() -> Self {
         let persisted = load_state();
         let wget_version = check_wget_available();
+        match &wget_version {
+            Ok(ver) => logger::info(
+                "manager",
+                &format!("Loaded {} queued item(s); detected {ver}", persisted.items.len()),
+            ),
+            Err(err) => logger::error("manager", &format!("wget check failed: {err}")),
+        }
 
         let inner = InnerState {
             next_id: persisted.next_id.max(1),
@@ -63,12 +71,25 @@ impl DownloadManager {
         };
 
         let state_arc = Arc::clone(&self.state);
+        logger::info("validator", &format!("Validating URL: {url}"));
         thread::spawn(move || {
             let res = validate_url(&url, timeout_secs);
             let mut st = state_arc.lock().unwrap();
             st.validation = match res {
-                Ok(info) => ValidationState::Ready(info),
-                Err(message) => ValidationState::Error { url, message },
+                Ok(info) => {
+                    logger::info(
+                        "validator",
+                        &format!(
+                            "Validated '{}' (bytes={:?}, resume={}, http={:?})",
+                            info.filename, info.total_bytes, info.supports_resume, info.http_status
+                        ),
+                    );
+                    ValidationState::Ready(info)
+                }
+                Err(message) => {
+                    logger::error("validator", &format!("Validation failed for {url}: {message}"));
+                    ValidationState::Error { url, message }
+                }
             };
         });
     }
@@ -114,6 +135,18 @@ impl DownloadManager {
             logs: VecDeque::new(),
             show_logs: false,
         };
+
+        logger::info(
+            "manager",
+            &format!(
+                "Added download #{id} '{}' -> {} (bytes={:?}, limit={:?} MB/s, top={})",
+                item.filename,
+                item.dest_dir.display(),
+                item.total_bytes,
+                item.max_speed_mbps,
+                insert_at_top
+            ),
+        );
 
         if insert_at_top {
             st.items.insert(0, item);
@@ -222,7 +255,12 @@ impl DownloadManager {
             let mut remove_worker = false;
             if let Some(item) = st.items.iter_mut().find(|i| i.id == id) {
                 match event {
-                    WorkerEvent::Log(line) => item.push_log(line),
+                    WorkerEvent::Log(line) => {
+                        if !logger::is_wget_progress_dot_line(&line) {
+                            logger::info(&format!("download#{id}"), &line);
+                        }
+                        item.push_log(line);
+                    }
                     WorkerEvent::Progress {
                         downloaded_bytes,
                         total_bytes,
@@ -238,6 +276,10 @@ impl DownloadManager {
                         item.eta_secs = eta_secs;
                     }
                     WorkerEvent::Completed { final_bytes } => {
+                        logger::info(
+                            &format!("download#{id}"),
+                            &format!("Completed '{}' ({final_bytes} bytes)", item.filename),
+                        );
                         item.downloaded_bytes = final_bytes;
                         if item.total_bytes.is_none() {
                             item.total_bytes = Some(final_bytes);
@@ -262,6 +304,15 @@ impl DownloadManager {
                         item.speed_bps = 0.0;
                         item.eta_secs = None;
                         item.retry_attempts = item.retry_attempts.saturating_add(1);
+                        logger::warn(
+                            &format!("download#{id}"),
+                            &format!(
+                                "Interrupted '{}' (attempt #{}, retry in {}s): {reason}",
+                                item.filename,
+                                item.retry_attempts,
+                                retry_delay_ms / 1000
+                            ),
+                        );
                         let retry_at = now_epoch_ms().saturating_add(retry_delay_ms);
                         item.status = DownloadStatus::WaitingRetry {
                             attempt: item.retry_attempts,
@@ -469,6 +520,7 @@ impl DownloadManager {
             }
         };
         if let Err(e) = save_state(&snapshot) {
+            logger::error("storage", &e);
             if let Ok(mut st) = self.state.lock() {
                 st.last_notice = Some(e);
             }
@@ -476,6 +528,7 @@ impl DownloadManager {
     }
 
     pub fn shutdown(&self) {
+        logger::info("app", "Shutting down tetherust");
         // Persist BEFORE stopping workers so active items are recorded as Downloading
         // and automatically resumed on next startup if auto_resume_on_start is enabled.
         self.persist_now();
