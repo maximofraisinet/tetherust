@@ -4,7 +4,7 @@
 
 # tetherust
 
-**Current version:** `v0.3.1`
+**Current version:** `v0.4.0`
 
 Desktop download manager written in Rust on top of `wget`, built for large files over unstable connections.
 
