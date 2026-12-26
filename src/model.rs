@@ -11,6 +11,45 @@ pub enum ExecutionMode {
     Parallel,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Language {
+    #[default]
+    En,
+    Es,
+}
+
+impl Language {
+    pub fn toggled(self) -> Self {
+        match self {
+            Language::En => Language::Es,
+            Language::Es => Language::En,
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Language::En => "EN",
+            Language::Es => "ES",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ThemeMode {
+    #[default]
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    pub fn toggled(self) -> Self {
+        match self {
+            ThemeMode::Light => ThemeMode::Dark,
+            ThemeMode::Dark => ThemeMode::Light,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadStatus {
     Queued,
@@ -101,6 +140,10 @@ pub struct AppSettings {
     pub retry_delay_secs: u64,
     pub timeout_secs: u64,
     pub auto_resume_on_start: bool,
+    #[serde(default)]
+    pub language: Language,
+    #[serde(default)]
+    pub theme: ThemeMode,
 }
 
 impl Default for AppSettings {
@@ -115,6 +158,8 @@ impl Default for AppSettings {
             retry_delay_secs: 15,
             timeout_secs: 30,
             auto_resume_on_start: true,
+            language: Language::En,
+            theme: ThemeMode::Light,
         }
     }
 }

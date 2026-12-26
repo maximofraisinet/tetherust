@@ -1,5 +1,7 @@
 # tetherust
 
+**Current version:** `v0.2.0`
+
 Desktop download manager written in Rust on top of `wget`, built for large files over unstable connections.
 
 ## What it does
@@ -10,6 +12,7 @@ Desktop download manager written in Rust on top of `wget`, built for large files
 - Lets you reorder queue priority, pause/resume individually or globally, and pick the destination folder per file.
 - Saves queue state to disk (`~/.local/share/tetherust/state.json`) so interrupted downloads resume after closing or rebooting.
 - Shows live `wget` output per download.
+- Includes light (*Parchment*) and dark (*Midnight Roast*) editorial themes, plus English (default) and Spanish UI languages.
 
 ## Requirements
 

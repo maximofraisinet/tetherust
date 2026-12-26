@@ -1,32 +1,140 @@
 use crate::dialogs::{open_folder_in_file_manager, pick_folder_blocking};
+use crate::i18n::{self, Strings};
 use crate::manager::{DownloadManager, MoveDir, ValidationState};
 use crate::model::{
-    DownloadItem, DownloadStatus, ExecutionMode, ValidationResult, format_bytes, format_duration,
-    format_speed, now_epoch_ms,
+    DownloadItem, DownloadStatus, ExecutionMode, Language, ThemeMode, ValidationResult,
+    format_bytes, format_duration, format_speed, now_epoch_ms,
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
     Layout, Margin, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shadow, Stroke,
     StrokeKind, TextEdit, TextStyle, Vec2,
 };
+use std::f32::consts::TAU;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-// ─── Amrit Palace Palette ────────────────────────────────────────────────────
-const PARCHMENT: Color32 = Color32::from_rgb(216, 203, 184); // #d8cbb8 — Primary canvas & cards
-const PARCHMENT_INPUT: Color32 = Color32::from_rgb(225, 214, 197); // Subtle lighter parchment for editable fields
-const LINEN: Color32 = Color32::from_rgb(191, 180, 163); // #bfb4a3 — Secondary surface & layering
-const WARM_STONE: Color32 = Color32::from_rgb(182, 171, 156); // #b6ab9c — 1px hairline dividers
-const WALNUT: Color32 = Color32::from_rgb(151, 142, 129); // #978e81 — Subtle hints & muted captions
-const ESPRESSO: Color32 = Color32::from_rgb(97, 91, 83); // #615b53 — Secondary readable body & metadata
-const ONYX_WARM: Color32 = Color32::from_rgb(44, 44, 44); // #2c2c2c — Primary text, headings, dark fills
-const MIDNIGHT_ROAST: Color32 = Color32::from_rgb(41, 38, 34); // #292622 — Dark header & log drawer surface
-const SAFFRON_GLOW: Color32 = Color32::from_rgb(212, 150, 83); // #d49653 — Sole chromatic accent
-const SAFFRON_DEEP: Color32 = Color32::from_rgb(148, 92, 34); // High-contrast spiced saffron for text on parchment
-const RUST_ERROR: Color32 = Color32::from_rgb(146, 56, 40); // Warm muted rust for destructive/error actions
+// ─── Amrit Palace Dual Palette (Light Parchment / Dark Midnight Roast) ───────
+#[derive(Debug, Clone, Copy)]
+struct Palette {
+    is_dark: bool,
+
+    // Top header band
+    header_bg: Color32,
+    header_rule: Color32,
+    header_fg: Color32,
+    header_muted: Color32,
+    header_subtle: Color32,
+    header_input_bg: Color32,
+    header_input_hover: Color32,
+
+    // Main canvas & surfaces
+    canvas_bg: Color32,
+    card_bg: Color32,
+    surface_alt: Color32,
+    input_bg: Color32,
+    hairline: Color32,
+
+    // Text hierarchy
+    text_primary: Color32,
+    text_secondary: Color32,
+    text_muted: Color32,
+
+    // Sole chromatic accent & semantic
+    accent: Color32,
+    accent_text: Color32,
+    danger: Color32,
+    danger_hover_bg: Color32,
+
+    // Button interaction states on canvas
+    primary_hover_bg: Color32,
+    primary_hover_fg: Color32,
+    primary_press_bg: Color32,
+    bar_completed: Color32,
+
+    // Verbose log drawer
+    log_bg: Color32,
+    log_fg: Color32,
+    log_muted: Color32,
+}
+
+impl Palette {
+    fn for_mode(mode: ThemeMode) -> Self {
+        match mode {
+            ThemeMode::Light => Self {
+                is_dark: false,
+                header_bg: Color32::from_rgb(41, 38, 34),          // Midnight Roast #292622
+                header_rule: Color32::from_rgb(68, 63, 57),        // Subtle dark rule
+                header_fg: Color32::from_rgb(216, 203, 184),       // Parchment #d8cbb8
+                header_muted: Color32::from_rgb(151, 142, 129),    // Walnut #978e81
+                header_subtle: Color32::from_rgb(182, 171, 156),   // Warm Stone #b6ab9c
+                header_input_bg: Color32::from_rgb(54, 50, 45),
+                header_input_hover: Color32::from_rgb(66, 61, 55),
+
+                canvas_bg: Color32::from_rgb(216, 203, 184),       // Parchment #d8cbb8
+                card_bg: Color32::from_rgb(216, 203, 184),         // Parchment #d8cbb8
+                surface_alt: Color32::from_rgb(191, 180, 163),     // Linen #bfb4a3
+                input_bg: Color32::from_rgb(225, 214, 197),        // Soft light parchment
+                hairline: Color32::from_rgb(182, 171, 156),        // Warm Stone #b6ab9c
+
+                text_primary: Color32::from_rgb(44, 44, 44),       // Onyx Warm #2c2c2c
+                text_secondary: Color32::from_rgb(97, 91, 83),     // Espresso #615b53
+                text_muted: Color32::from_rgb(151, 142, 129),      // Walnut #978e81
+
+                accent: Color32::from_rgb(212, 150, 83),           // Saffron Glow #d49653
+                accent_text: Color32::from_rgb(148, 92, 34),       // High-contrast spiced saffron
+                danger: Color32::from_rgb(146, 56, 40),            // Warm rust
+                danger_hover_bg: Color32::from_rgb(208, 189, 170),
+
+                primary_hover_bg: Color32::from_rgb(44, 44, 44),   // Onyx Warm
+                primary_hover_fg: Color32::from_rgb(216, 203, 184),// Parchment
+                primary_press_bg: Color32::from_rgb(41, 38, 34),   // Midnight Roast
+                bar_completed: Color32::from_rgb(44, 44, 44),      // Onyx Warm
+
+                log_bg: Color32::from_rgb(41, 38, 34),             // Midnight Roast
+                log_fg: Color32::from_rgb(216, 203, 184),          // Parchment
+                log_muted: Color32::from_rgb(151, 142, 129),       // Walnut
+            },
+            ThemeMode::Dark => Self {
+                is_dark: true,
+                header_bg: Color32::from_rgb(31, 28, 25),          // Deepest Candlelit Roast
+                header_rule: Color32::from_rgb(58, 53, 47),        // Warm dark hairline
+                header_fg: Color32::from_rgb(216, 203, 184),       // Parchment #d8cbb8
+                header_muted: Color32::from_rgb(151, 142, 129),    // Walnut #978e81
+                header_subtle: Color32::from_rgb(182, 171, 156),   // Warm Stone #b6ab9c
+                header_input_bg: Color32::from_rgb(44, 40, 36),
+                header_input_hover: Color32::from_rgb(56, 51, 46),
+
+                canvas_bg: Color32::from_rgb(41, 38, 34),          // Midnight Roast #292622
+                card_bg: Color32::from_rgb(45, 42, 38),            // Onyx Warm #2d2a26
+                surface_alt: Color32::from_rgb(54, 50, 45),        // Warm Charcoal surface
+                input_bg: Color32::from_rgb(33, 30, 27),           // Deep matte roast
+                hairline: Color32::from_rgb(74, 68, 60),           // Warm Umber 1px rule
+
+                text_primary: Color32::from_rgb(216, 203, 184),    // Parchment #d8cbb8
+                text_secondary: Color32::from_rgb(182, 171, 156),  // Warm Stone #b6ab9c
+                text_muted: Color32::from_rgb(138, 129, 117),      // Muted Walnut
+
+                accent: Color32::from_rgb(212, 150, 83),           // Saffron Glow #d49653
+                accent_text: Color32::from_rgb(212, 150, 83),      // Saffron Glow (6.4:1 on dark)
+                danger: Color32::from_rgb(214, 122, 102),          // Soft muted terracotta
+                danger_hover_bg: Color32::from_rgb(64, 45, 40),
+
+                primary_hover_bg: Color32::from_rgb(216, 203, 184),// Parchment invert
+                primary_hover_fg: Color32::from_rgb(41, 38, 34),   // Midnight Roast
+                primary_press_bg: Color32::from_rgb(191, 180, 163),// Linen
+                bar_completed: Color32::from_rgb(216, 203, 184),   // Parchment
+
+                log_bg: Color32::from_rgb(27, 25, 22),             // Obsidian Roast
+                log_fg: Color32::from_rgb(216, 203, 184),          // Parchment
+                log_muted: Color32::from_rgb(138, 129, 117),       // Muted Walnut
+            },
+        }
+    }
+}
 
 const FONT_SERIF: &str = "serif";
 const FONT_SANS_BOLD: &str = "sans_bold";
@@ -62,9 +170,9 @@ enum ReorderIcon {
 
 #[derive(Debug, Clone, Copy)]
 enum GhostStyle {
-    PrimaryLight,
-    SecondaryLight,
-    DangerLight,
+    PrimaryCanvas,
+    SecondaryCanvas,
+    DangerCanvas,
     OnDark,
 }
 
@@ -81,18 +189,22 @@ pub struct TetherustApp {
     pending_confirm: Option<PendingConfirm>,
     confirm_remove_id: Option<u64>,
     folder_rx: Option<(FolderPickerTarget, Receiver<Option<PathBuf>>)>,
+    applied_theme: ThemeMode,
 }
 
 impl TetherustApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         configure_fonts(&cc.egui_ctx);
-        apply_theme(&cc.egui_ctx);
+        let manager = DownloadManager::new();
+        let initial_theme = manager.state.lock().unwrap().settings.theme;
+        apply_theme(&cc.egui_ctx, &Palette::for_mode(initial_theme));
         Self {
-            manager: DownloadManager::new(),
+            manager,
             url_input: String::new(),
             pending_confirm: None,
             confirm_remove_id: None,
             folder_rx: None,
+            applied_theme: initial_theme,
         }
     }
 
@@ -120,13 +232,13 @@ impl TetherustApp {
         }
     }
 
-    fn open_folder_picker(&mut self, target: FolderPickerTarget, initial: PathBuf) {
+    fn open_folder_picker(&mut self, target: FolderPickerTarget, initial: PathBuf, title: String) {
         if self.folder_rx.is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let res = pick_folder_blocking(&initial);
+            let res = pick_folder_blocking(&initial, &title);
             let _ = tx.send(res);
         });
         self.folder_rx = Some((target, rx));
@@ -175,6 +287,15 @@ impl eframe::App for TetherustApp {
             )
         };
 
+        let pal = Palette::for_mode(settings.theme);
+        if self.applied_theme != settings.theme {
+            apply_theme(ctx, &pal);
+            self.applied_theme = settings.theme;
+        }
+
+        let lang = settings.language;
+        let t = i18n::tr(lang);
+
         let needs_fast_repaint = matches!(validation, ValidationState::Checking(_))
             || self.folder_rx.is_some()
             || items.iter().any(|i| {
@@ -190,14 +311,27 @@ impl eframe::App for TetherustApp {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
 
-        // ─── Dark Editorial Header Bar (Midnight Roast) ──────────────────────
+        // ─── Dark Editorial Header Bar ───────────────────────────────────────
         egui::TopBottomPanel::top("top_bar")
             .frame(
                 Frame::new()
-                    .fill(MIDNIGHT_ROAST)
+                    .fill(pal.header_bg)
                     .inner_margin(Margin::symmetric(28, 15)),
             )
             .show(ctx, |ui| {
+                // Bottom 1px editorial hairline when in dark mode for crisp band separation
+                if pal.is_dark {
+                    let screen = ctx.screen_rect();
+                    let bottom_y = ui.max_rect().bottom() + 15.0;
+                    ui.painter().line_segment(
+                        [
+                            Pos2::new(screen.left(), bottom_y),
+                            Pos2::new(screen.right(), bottom_y),
+                        ],
+                        Stroke::new(1.0, pal.header_rule),
+                    );
+                }
+
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
 
@@ -205,27 +339,31 @@ impl eframe::App for TetherustApp {
                     ui.label(
                         RichText::new("TETHERUST")
                             .font(font_serif(29.0))
-                            .color(PARCHMENT),
+                            .color(pal.header_fg),
                     );
 
                     // Subtle saffron decorative dot + version caption
-                    draw_accent_dot(ui, SAFFRON_GLOW, 2.8);
+                    draw_accent_dot(ui, pal.accent, 2.8);
                     ui.label(
                         RichText::new(concat!("V", env!("CARGO_PKG_VERSION")))
                             .font(font_sans(12.5))
-                            .color(WALNUT),
+                            .color(pal.header_muted),
                     );
 
                     ui.add_space(4.0);
-                    dark_vertical_rule(ui, 22.0);
+                    vertical_rule(ui, 22.0, pal.header_rule);
                     ui.add_space(4.0);
 
                     // Execution mode text-link tabs
                     let mut mode = settings.mode;
-                    if nav_tab_button(ui, "SERIE", mode == ExecutionMode::Serial).clicked() {
+                    if nav_tab_button(ui, t.mode_serial, mode == ExecutionMode::Serial, &pal)
+                        .clicked()
+                    {
                         mode = ExecutionMode::Serial;
                     }
-                    if nav_tab_button(ui, "PARALELO", mode == ExecutionMode::Parallel).clicked() {
+                    if nav_tab_button(ui, t.mode_parallel, mode == ExecutionMode::Parallel, &pal)
+                        .clicked()
+                    {
                         mode = ExecutionMode::Parallel;
                     }
                     if mode != settings.mode {
@@ -235,59 +373,101 @@ impl eframe::App for TetherustApp {
                     if settings.mode == ExecutionMode::Parallel {
                         let mut max_p = settings.max_parallel;
                         ui.label(
-                            RichText::new("MÁX")
+                            RichText::new(t.max_label)
                                 .font(font_sans(12.5))
-                                .color(WALNUT),
+                                .color(pal.header_muted),
                         );
-                        if dark_drag_value(ui, &mut max_p, 1..=8, 0.1, "").changed() {
+                        if dark_drag_value(ui, &mut max_p, 1..=8, 0.1, "", &pal).changed() {
                             self.manager.update_settings(|s| s.max_parallel = max_p);
                         }
                     }
 
                     ui.add_space(4.0);
-                    dark_vertical_rule(ui, 22.0);
+                    vertical_rule(ui, 22.0, pal.header_rule);
                     ui.add_space(4.0);
 
                     // Retry delay
                     let mut retry_s = settings.retry_delay_secs;
                     ui.label(
-                        RichText::new("REINTENTO")
+                        RichText::new(t.retry_label)
                             .font(font_sans(12.5))
-                            .color(WALNUT),
+                            .color(pal.header_muted),
                     );
-                    if dark_drag_value_u64(ui, &mut retry_s, 3..=300, "s").changed() {
+                    if dark_drag_value_u64(ui, &mut retry_s, 3..=300, "s", &pal).changed() {
                         self.manager
                             .update_settings(|s| s.retry_delay_secs = retry_s);
                     }
 
                     ui.add_space(4.0);
-                    dark_vertical_rule(ui, 22.0);
+                    vertical_rule(ui, 22.0, pal.header_rule);
                     ui.add_space(4.0);
 
                     // Auto-resume checkbox
                     let mut auto_resume = settings.auto_resume_on_start;
-                    if custom_checkbox(ui, &mut auto_resume, "AUTO-REANUDAR", true)
-                        .on_hover_text("Retomar descargas activas automáticamente al abrir tetherust")
+                    if custom_checkbox(ui, &mut auto_resume, t.auto_resume, true, &pal)
+                        .on_hover_text(t.auto_resume_tooltip)
                         .changed()
                     {
                         self.manager
                             .update_settings(|s| s.auto_resume_on_start = auto_resume);
                     }
 
-                    // Right side: folder selector
+                    // Right side: theme toggle, language toggle, folder selector
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
+                        ui.spacing_mut().item_spacing.x = 8.0;
 
-                        if ghost_button(ui, "CARPETA", GhostStyle::OnDark, true, Vec2::new(92.0, 32.0))
-                            .on_hover_text(format!(
-                                "Carpeta por defecto:\n{}",
-                                settings.default_dir.display()
-                            ))
+                        // Theme toggle (Sun / Moon thin 1px vector icon)
+                        let theme_tooltip = if settings.theme == ThemeMode::Dark {
+                            t.theme_to_light_tooltip
+                        } else {
+                            t.theme_to_dark_tooltip
+                        };
+                        if theme_toggle_button(ui, settings.theme, &pal)
+                            .on_hover_text(theme_tooltip)
                             .clicked()
+                        {
+                            self.manager.update_settings(|s| s.theme = s.theme.toggled());
+                        }
+
+                        // Language toggle (EN / ES)
+                        if ghost_button(
+                            ui,
+                            lang.code(),
+                            GhostStyle::OnDark,
+                            true,
+                            Vec2::new(40.0, 30.0),
+                            &pal,
+                        )
+                        .on_hover_text(t.lang_toggle_tooltip)
+                        .clicked()
+                        {
+                            self.manager
+                                .update_settings(|s| s.language = s.language.toggled());
+                        }
+
+                        ui.add_space(2.0);
+                        vertical_rule(ui, 20.0, pal.header_rule);
+                        ui.add_space(2.0);
+
+                        if ghost_button(
+                            ui,
+                            t.folder_btn,
+                            GhostStyle::OnDark,
+                            true,
+                            Vec2::new(86.0, 30.0),
+                            &pal,
+                        )
+                        .on_hover_text(format!(
+                            "{}\n{}",
+                            t.default_folder_tooltip_prefix,
+                            settings.default_dir.display()
+                        ))
+                        .clicked()
                         {
                             self.open_folder_picker(
                                 FolderPickerTarget::DefaultDir,
                                 settings.default_dir.clone(),
+                                t.pick_folder_title.to_string(),
                             );
                         }
 
@@ -300,7 +480,7 @@ impl eframe::App for TetherustApp {
                             egui::Label::new(
                                 RichText::new(folder_short.to_uppercase())
                                     .font(font_sans(13.0))
-                                    .color(WARM_STONE),
+                                    .color(pal.header_subtle),
                             )
                             .truncate(),
                         );
@@ -308,20 +488,22 @@ impl eframe::App for TetherustApp {
                 });
             });
 
-        // ─── Editorial Footer Status Bar (Linen + Hairline Rule) ─────────────
+        // ─── Editorial Footer Status Bar ─────────────────────────────────────
         egui::TopBottomPanel::bottom("status_bar")
             .frame(
                 Frame::new()
-                    .fill(LINEN)
+                    .fill(pal.surface_alt)
                     .inner_margin(Margin::symmetric(28, 11)),
             )
             .show(ctx, |ui| {
-                // Top 1px edge-to-edge hairline border
                 let screen = ctx.screen_rect();
                 let top_y = ui.max_rect().top() - 11.0;
                 ui.painter().line_segment(
-                    [Pos2::new(screen.left(), top_y), Pos2::new(screen.right(), top_y)],
-                    Stroke::new(1.0, WARM_STONE),
+                    [
+                        Pos2::new(screen.left(), top_y),
+                        Pos2::new(screen.right(), top_y),
+                    ],
+                    Stroke::new(1.0, pal.hairline),
                 );
 
                 let active_count = items.iter().filter(|i| i.status.is_active()).count();
@@ -345,20 +527,27 @@ impl eframe::App for TetherustApp {
 
                     ui.label(
                         RichText::new(format!(
-                            "ACTIVAS: {}   ·   EN COLA: {}   ·   ESPERANDO RED: {}   ·   COMPLETADAS: {}",
-                            active_count, queued_count, retry_count, completed_count
+                            "{}: {}   ·   {}: {}   ·   {}: {}   ·   {}: {}",
+                            t.stat_active,
+                            active_count,
+                            t.stat_queued,
+                            queued_count,
+                            t.stat_waiting,
+                            retry_count,
+                            t.stat_completed,
+                            completed_count
                         ))
                         .font(font_sans(13.0))
-                        .color(ESPRESSO),
+                        .color(pal.text_secondary),
                     );
 
                     if total_speed > 1.0 {
-                        light_vertical_rule(ui, 14.0);
-                        draw_accent_dot(ui, SAFFRON_GLOW, 3.5);
+                        vertical_rule(ui, 14.0, pal.hairline);
+                        draw_accent_dot(ui, pal.accent, 3.5);
                         ui.label(
                             RichText::new(format_speed(total_speed))
                                 .font(font_bold(13.5))
-                                .color(ONYX_WARM),
+                                .color(pal.text_primary),
                         );
                     }
 
@@ -367,41 +556,42 @@ impl eframe::App for TetherustApp {
                             ui.label(
                                 RichText::new(ver)
                                     .font(font_sans(13.0))
-                                    .color(ESPRESSO),
+                                    .color(pal.text_secondary),
                             );
                         }
                         if let Some(notice) = &last_notice {
                             ui.label(
                                 RichText::new(notice)
                                     .font(font_sans(13.0))
-                                    .color(SAFFRON_DEEP),
+                                    .color(pal.accent_text),
                             );
                         }
                     });
                 });
             });
 
-        // ─── Main Parchment Editorial Canvas ─────────────────────────────────
+        // ─── Main Editorial Canvas ───────────────────────────────────────────
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(PARCHMENT)
+                    .fill(pal.canvas_bg)
                     .inner_margin(Margin::symmetric(32, 26)),
             )
             .show(ctx, |ui| {
                 if let Err(err) = &wget_version {
                     Frame::new()
-                        .fill(LINEN)
+                        .fill(pal.surface_alt)
                         .corner_radius(CornerRadius::ZERO)
-                        .stroke(Stroke::new(1.0, RUST_ERROR))
+                        .stroke(Stroke::new(1.0, pal.danger))
                         .inner_margin(Margin::symmetric(18, 14))
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(format!(
-                                    "NO SE ENCONTRÓ WGET EN EL SISTEMA: {err}. Instalalo con: sudo apt install wget"
+                                    "{} {err}. {}",
+                                    t.wget_missing_prefix, t.wget_missing_hint
                                 ))
                                 .font(font_sans(14.0))
-                                .color(RUST_ERROR),
+                                .color(pal.danger),
                             );
                         });
                     ui.add_space(18.0);
@@ -411,11 +601,11 @@ impl eframe::App for TetherustApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     ui.label(
-                        RichText::new("NUEVA DESCARGA")
+                        RichText::new(t.new_download_label)
                             .font(font_sans(13.0))
-                            .color(ESPRESSO),
+                            .color(pal.text_secondary),
                     );
-                    draw_accent_dot(ui, SAFFRON_GLOW, 2.5);
+                    draw_accent_dot(ui, pal.accent, 2.5);
                 });
 
                 ui.add_space(10.0);
@@ -430,9 +620,10 @@ impl eframe::App for TetherustApp {
                     let edit_resp = styled_text_input(
                         ui,
                         &mut self.url_input,
-                        "Pegá el enlace de descarga y presioná Descargar...",
+                        t.url_placeholder,
                         Vec2::new(input_w, 44.0),
                         !is_checking,
+                        &pal,
                     );
 
                     let submit_enter = edit_resp.lost_focus()
@@ -443,17 +634,18 @@ impl eframe::App for TetherustApp {
                         && wget_version.is_ok();
 
                     let btn_label = if is_checking {
-                        "VERIFICANDO..."
+                        t.checking_btn
                     } else {
-                        "DESCARGAR"
+                        t.download_btn
                     };
 
                     let btn_resp = ghost_button(
                         ui,
                         btn_label,
-                        GhostStyle::PrimaryLight,
+                        GhostStyle::PrimaryCanvas,
                         can_download,
                         Vec2::new(btn_w, 44.0),
+                        &pal,
                     );
 
                     if (btn_resp.clicked() || submit_enter) && can_download {
@@ -466,37 +658,37 @@ impl eframe::App for TetherustApp {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        ui.add(egui::Spinner::new().size(16.0).color(SAFFRON_GLOW));
+                        ui.add(egui::Spinner::new().size(16.0).color(pal.accent));
                         ui.label(
-                            RichText::new(format!("Consultando cabeceras y tamaño de {url}..."))
+                            RichText::new(format!("{} {url}...", t.checking_status_prefix))
                                 .font(font_sans(14.0))
-                                .color(ESPRESSO),
+                                .color(pal.text_secondary),
                         );
                     });
                 }
 
                 ui.add_space(22.0);
-                hairline_rule(ui, WARM_STONE);
+                hairline_rule(ui, pal.hairline);
                 ui.add_space(22.0);
 
                 // ─── Queue Section Header & Bulk Controls ────────────────────
                 if !items.is_empty() {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("COLA DE DESCARGAS")
+                            RichText::new(t.queue_heading)
                                 .font(font_serif(30.0))
-                                .color(ONYX_WARM),
+                                .color(pal.text_primary),
                         );
                         ui.add_space(6.0);
                         Frame::new()
-                            .fill(LINEN)
+                            .fill(pal.surface_alt)
                             .corner_radius(CornerRadius::same(3))
                             .inner_margin(Margin::symmetric(8, 3))
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new(format!("{}", items.len()))
                                         .font(font_bold(13.0))
-                                        .color(ONYX_WARM),
+                                        .color(pal.text_primary),
                                 );
                             });
 
@@ -506,10 +698,11 @@ impl eframe::App for TetherustApp {
 
                             if ghost_button(
                                 ui,
-                                "LIMPIAR COMPLETADAS",
-                                GhostStyle::SecondaryLight,
+                                t.clear_completed,
+                                GhostStyle::SecondaryCanvas,
                                 has_completed,
                                 Vec2::new(0.0, 34.0),
+                                &pal,
                             )
                             .clicked()
                             {
@@ -517,10 +710,11 @@ impl eframe::App for TetherustApp {
                             }
                             if ghost_button(
                                 ui,
-                                "PAUSAR TODO",
-                                GhostStyle::SecondaryLight,
+                                t.pause_all,
+                                GhostStyle::SecondaryCanvas,
                                 true,
                                 Vec2::new(0.0, 34.0),
+                                &pal,
                             )
                             .clicked()
                             {
@@ -528,10 +722,11 @@ impl eframe::App for TetherustApp {
                             }
                             if ghost_button(
                                 ui,
-                                "REANUDAR TODO",
-                                GhostStyle::SecondaryLight,
+                                t.resume_all,
+                                GhostStyle::SecondaryCanvas,
                                 true,
                                 Vec2::new(0.0, 34.0),
+                                &pal,
                             )
                             .clicked()
                             {
@@ -548,31 +743,29 @@ impl eframe::App for TetherustApp {
                     ui.add_space(44.0);
                     ui.vertical(|ui| {
                         ui.label(
-                            RichText::new("COLA DE DESCARGAS")
+                            RichText::new(t.queue_heading)
                                 .font(font_sans(13.0))
-                                .color(ESPRESSO),
+                                .color(pal.text_secondary),
                         );
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new("SIN DESCARGAS EN LA COLA")
+                            RichText::new(t.empty_heading)
                                 .font(font_serif(44.0))
-                                .color(ONYX_WARM),
+                                .color(pal.text_primary),
                         );
                         ui.add_space(14.0);
 
-                        // Small signature saffron editorial accent bar
                         let (bar_rect, _) =
                             ui.allocate_exact_size(Vec2::new(52.0, 2.0), Sense::hover());
-                        ui.painter().rect_filled(bar_rect, CornerRadius::ZERO, SAFFRON_GLOW);
+                        ui.painter()
+                            .rect_filled(bar_rect, CornerRadius::ZERO, pal.accent);
 
                         ui.add_space(16.0);
                         ui.add(
                             egui::Label::new(
-                                RichText::new(
-                                    "Pegá un enlace arriba y presioná Descargar para verificar su tamaño y agregarlo.\nSi se corta internet, tetherust guarda el progreso y reintenta automáticamente.",
-                                )
-                                .font(font_sans(15.0))
-                                .color(ESPRESSO),
+                                RichText::new(t.empty_body)
+                                    .font(font_sans(15.0))
+                                    .color(pal.text_secondary),
                             )
                             .wrap(),
                         );
@@ -583,7 +776,7 @@ impl eframe::App for TetherustApp {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             for (idx, item) in items.iter().enumerate() {
-                                self.render_download_card(ui, idx, total_items, item);
+                                self.render_download_card(ui, idx, total_items, item, lang, t, &pal);
                                 ui.add_space(14.0);
                             }
                         });
@@ -591,36 +784,36 @@ impl eframe::App for TetherustApp {
             });
 
         // Confirmation modal when URL validation succeeded
-        self.render_confirmation_modal(ctx);
+        self.render_confirmation_modal(ctx, t, &pal);
 
         // Validation error modal
         if let ValidationState::Error { url, message } = validation {
-            dim_modal_backdrop(ctx, "error_backdrop");
+            dim_modal_backdrop(ctx, "error_backdrop", &pal);
             egui::Window::new("error_window")
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(true)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .default_width(580.0)
-                .frame(modal_frame())
+                .frame(modal_frame(&pal))
                 .show(ctx, |ui| {
                     ui.label(
-                        RichText::new("ERROR AL VERIFICAR ENLACE")
+                        RichText::new(t.error_title)
                             .font(font_serif(28.0))
-                            .color(ONYX_WARM),
+                            .color(pal.text_primary),
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("No se pudo verificar el archivo solicitado:")
+                        RichText::new(t.error_subtitle)
                             .font(font_sans(14.5))
-                            .color(RUST_ERROR),
+                            .color(pal.danger),
                     );
                     ui.add_space(12.0);
-                    hairline_rule(ui, WARM_STONE);
+                    hairline_rule(ui, pal.hairline);
                     ui.add_space(12.0);
 
                     Frame::new()
-                        .fill(MIDNIGHT_ROAST)
+                        .fill(pal.log_bg)
                         .corner_radius(CornerRadius::ZERO)
                         .inner_margin(Margin::same(14))
                         .show(ui, |ui| {
@@ -628,7 +821,7 @@ impl eframe::App for TetherustApp {
                                 ui.label(
                                     RichText::new(&message)
                                         .font(font_mono(13.0))
-                                        .color(PARCHMENT),
+                                        .color(pal.log_fg),
                                 );
                             });
                         });
@@ -638,10 +831,11 @@ impl eframe::App for TetherustApp {
                         ui.spacing_mut().item_spacing.x = 10.0;
                         if ghost_button(
                             ui,
-                            "REINTENTAR",
-                            GhostStyle::PrimaryLight,
+                            t.retry_btn,
+                            GhostStyle::PrimaryCanvas,
                             true,
                             Vec2::new(124.0, 38.0),
+                            &pal,
                         )
                         .clicked()
                         {
@@ -649,10 +843,11 @@ impl eframe::App for TetherustApp {
                         }
                         if ghost_button(
                             ui,
-                            "CERRAR",
-                            GhostStyle::SecondaryLight,
+                            t.close_btn,
+                            GhostStyle::SecondaryCanvas,
                             true,
                             Vec2::new(100.0, 38.0),
+                            &pal,
                         )
                         .clicked()
                         {
@@ -669,71 +864,69 @@ impl eframe::App for TetherustApp {
 }
 
 impl TetherustApp {
-    fn render_confirmation_modal(&mut self, ctx: &egui::Context) {
+    fn render_confirmation_modal(&mut self, ctx: &egui::Context, t: &Strings, pal: &Palette) {
         let mut action: Option<bool> = None; // Some(true)=confirm, Some(false)=cancel
         let mut pick_dir: Option<PathBuf> = None;
 
         if let Some(confirm) = &mut self.pending_confirm {
-            dim_modal_backdrop(ctx, "confirm_backdrop");
+            dim_modal_backdrop(ctx, "confirm_backdrop", pal);
             egui::Window::new("confirm_window")
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .default_width(620.0)
-                .min_width(620.0)
-                .frame(modal_frame())
+                .default_width(630.0)
+                .min_width(630.0)
+                .frame(modal_frame(pal))
                 .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("CONFIRMAR DESCARGA")
-                                .font(font_serif(30.0))
-                                .color(ONYX_WARM),
-                        );
-                    });
+                    ui.label(
+                        RichText::new(t.confirm_title)
+                            .font(font_serif(30.0))
+                            .color(pal.text_primary),
+                    );
 
                     ui.add_space(12.0);
-                    hairline_rule(ui, WARM_STONE);
+                    hairline_rule(ui, pal.hairline);
                     ui.add_space(14.0);
 
-                    // Summary stats strip (Linen, sharp 0px corners)
+                    // Summary stats strip (sharp 0px corners)
                     Frame::new()
-                        .fill(LINEN)
+                        .fill(pal.surface_alt)
                         .corner_radius(CornerRadius::ZERO)
-                        .stroke(Stroke::new(1.0, WARM_STONE))
+                        .stroke(Stroke::new(1.0, pal.hairline))
                         .inner_margin(Margin::symmetric(16, 14))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("TAMAÑO TOTAL")
+                                    RichText::new(t.total_size_label)
                                         .font(font_sans(13.0))
-                                        .color(ESPRESSO),
+                                        .color(pal.text_secondary),
                                 );
                                 ui.add_space(6.0);
                                 let size_str = confirm
                                     .info
                                     .total_bytes
                                     .map(format_bytes)
-                                    .unwrap_or_else(|| "Desconocido".to_string());
+                                    .unwrap_or_else(|| t.unknown_size.to_string());
                                 ui.label(
                                     RichText::new(size_str)
                                         .font(font_bold(17.0))
-                                        .color(ONYX_WARM),
+                                        .color(pal.text_primary),
                                 );
 
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if confirm.info.supports_resume {
                                         ui.label(
-                                            RichText::new("SOPORTA REANUDACIÓN")
+                                            RichText::new(t.supports_resume)
                                                 .font(font_bold(13.0))
-                                                .color(ONYX_WARM),
+                                                .color(pal.text_primary),
                                         );
-                                        draw_accent_dot(ui, SAFFRON_GLOW, 3.5);
+                                        draw_accent_dot(ui, pal.accent, 3.5);
                                     } else {
                                         ui.label(
-                                            RichText::new("REANUDACIÓN NO ANUNCIADA")
+                                            RichText::new(t.resume_not_announced)
                                                 .font(font_sans(13.0))
-                                                .color(SAFFRON_DEEP),
+                                                .color(pal.accent_text),
                                         );
                                     }
                                 });
@@ -743,7 +936,8 @@ impl TetherustApp {
                                 ui.add_space(6.0);
                                 ui.label(
                                     RichText::new(format!(
-                                        "Tipo: {}   ·   HTTP {}",
+                                        "{}: {}   ·   HTTP {}",
+                                        t.type_label,
                                         ct,
                                         confirm
                                             .info
@@ -752,7 +946,7 @@ impl TetherustApp {
                                             .unwrap_or_else(|| "?".to_string())
                                     ))
                                     .font(font_sans(13.0))
-                                    .color(ESPRESSO),
+                                    .color(pal.text_secondary),
                                 );
                             }
                         });
@@ -764,39 +958,42 @@ impl TetherustApp {
                         .spacing([14.0, 12.0])
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new("ARCHIVO")
+                                RichText::new(t.file_label)
                                     .font(font_sans(13.0))
-                                    .color(ESPRESSO),
+                                    .color(pal.text_secondary),
                             );
                             styled_text_input(
                                 ui,
                                 &mut confirm.filename,
-                                "Nombre de archivo",
-                                Vec2::new(470.0, 36.0),
+                                t.file_placeholder,
+                                Vec2::new(455.0, 36.0),
                                 true,
+                                pal,
                             );
                             ui.end_row();
 
                             ui.label(
-                                RichText::new("DESTINO")
+                                RichText::new(t.destination_label)
                                     .font(font_sans(13.0))
-                                    .color(ESPRESSO),
+                                    .color(pal.text_secondary),
                             );
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
                                 styled_text_input(
                                     ui,
                                     &mut confirm.dest_dir,
-                                    "Carpeta de destino",
-                                    Vec2::new(362.0, 36.0),
+                                    t.destination_placeholder,
+                                    Vec2::new(347.0, 36.0),
                                     true,
+                                    pal,
                                 );
                                 if ghost_button(
                                     ui,
-                                    "ELEGIR",
-                                    GhostStyle::SecondaryLight,
+                                    t.choose_btn,
+                                    GhostStyle::SecondaryCanvas,
                                     true,
                                     Vec2::new(98.0, 36.0),
+                                    pal,
                                 )
                                 .clicked()
                                 {
@@ -807,23 +1004,18 @@ impl TetherustApp {
                         });
 
                     ui.add_space(14.0);
-                    custom_checkbox(
-                        ui,
-                        &mut confirm.insert_at_top,
-                        "Agregar al principio de la cola (prioridad #1)",
-                        false,
-                    );
+                    custom_checkbox(ui, &mut confirm.insert_at_top, t.insert_top_label, false, pal);
 
                     ui.add_space(10.0);
                     egui::CollapsingHeader::new(
-                        RichText::new("VER CABECERAS HTTP (WGET --SPIDER)")
+                        RichText::new(t.http_headers_label)
                             .font(font_sans(13.0))
-                            .color(ESPRESSO),
+                            .color(pal.text_secondary),
                     )
                     .default_open(false)
                     .show(ui, |ui| {
                         Frame::new()
-                            .fill(MIDNIGHT_ROAST)
+                            .fill(pal.log_bg)
                             .corner_radius(CornerRadius::ZERO)
                             .inner_margin(Margin::same(12))
                             .show(ui, |ui| {
@@ -832,14 +1024,14 @@ impl TetherustApp {
                                     ui.label(
                                         RichText::new(text)
                                             .font(font_mono(12.5))
-                                            .color(PARCHMENT),
+                                            .color(pal.log_fg),
                                     );
                                 });
                             });
                     });
 
                     ui.add_space(16.0);
-                    hairline_rule(ui, WARM_STONE);
+                    hairline_rule(ui, pal.hairline);
                     ui.add_space(14.0);
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -849,10 +1041,11 @@ impl TetherustApp {
 
                         if ghost_button(
                             ui,
-                            "CONFIRMAR Y DESCARGAR",
-                            GhostStyle::PrimaryLight,
+                            t.confirm_and_download_btn,
+                            GhostStyle::PrimaryCanvas,
                             can_start,
-                            Vec2::new(220.0, 40.0),
+                            Vec2::new(210.0, 40.0),
+                            pal,
                         )
                         .clicked()
                         {
@@ -860,10 +1053,11 @@ impl TetherustApp {
                         }
                         if ghost_button(
                             ui,
-                            "CANCELAR",
-                            GhostStyle::SecondaryLight,
+                            t.cancel_btn,
+                            GhostStyle::SecondaryCanvas,
                             true,
                             Vec2::new(110.0, 40.0),
+                            pal,
                         )
                         .clicked()
                         {
@@ -874,7 +1068,11 @@ impl TetherustApp {
         }
 
         if let Some(dir) = pick_dir {
-            self.open_folder_picker(FolderPickerTarget::ConfirmModal, dir);
+            self.open_folder_picker(
+                FolderPickerTarget::ConfirmModal,
+                dir,
+                t.pick_folder_title.to_string(),
+            );
         }
 
         match action {
@@ -899,18 +1097,24 @@ impl TetherustApp {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_download_card(
         &mut self,
         ui: &mut egui::Ui,
         idx: usize,
         total_items: usize,
         item: &DownloadItem,
+        lang: Language,
+        t: &Strings,
+        pal: &Palette,
     ) {
         let now = now_epoch_ms();
         let (status_label, status_text_color, dot_color) = match &item.status {
-            DownloadStatus::Queued => ("EN COLA".to_string(), ESPRESSO, Some(WALNUT)),
+            DownloadStatus::Queued => {
+                (t.status_queued.to_string(), pal.text_secondary, Some(pal.text_muted))
+            }
             DownloadStatus::Downloading => {
-                ("DESCARGANDO".to_string(), SAFFRON_DEEP, Some(SAFFRON_GLOW))
+                (t.status_downloading.to_string(), pal.accent_text, Some(pal.accent))
             }
             DownloadStatus::WaitingRetry {
                 attempt,
@@ -919,21 +1123,35 @@ impl TetherustApp {
             } => {
                 let rem_secs = next_retry_epoch_ms.saturating_sub(now).div_ceil(1000);
                 (
-                    format!("SIN RED · REINTENTO #{attempt} EN {rem_secs}S"),
-                    SAFFRON_DEEP,
-                    Some(SAFFRON_GLOW),
+                    i18n::format_waiting_retry(lang, *attempt, rem_secs),
+                    pal.accent_text,
+                    Some(pal.accent),
                 )
             }
-            DownloadStatus::Paused => ("PAUSADA".to_string(), ESPRESSO, None),
-            DownloadStatus::Completed => ("COMPLETADA".to_string(), ONYX_WARM, Some(ONYX_WARM)),
-            DownloadStatus::Failed { .. } => ("ERROR".to_string(), RUST_ERROR, Some(RUST_ERROR)),
+            DownloadStatus::Paused => (t.status_paused.to_string(), pal.text_secondary, None),
+            DownloadStatus::Completed => (
+                t.status_completed.to_string(),
+                pal.text_primary,
+                Some(pal.text_primary),
+            ),
+            DownloadStatus::Failed { .. } => {
+                (t.status_failed.to_string(), pal.danger, Some(pal.danger))
+            }
         };
 
         let is_active = item.status.is_active();
-        let border_color = if is_active { ONYX_WARM } else { WARM_STONE };
+        let border_color = if is_active {
+            if pal.is_dark {
+                pal.accent.gamma_multiply(0.65)
+            } else {
+                pal.text_primary
+            }
+        } else {
+            pal.hairline
+        };
 
         let card_resp = Frame::new()
-            .fill(PARCHMENT)
+            .fill(pal.card_bg)
             .corner_radius(CornerRadius::ZERO)
             .stroke(Stroke::new(1.0, border_color))
             .inner_margin(Margin::symmetric(24, 20))
@@ -945,12 +1163,12 @@ impl TetherustApp {
                     ui.label(
                         RichText::new(format!("{:02}", idx + 1))
                             .font(font_sans(14.0))
-                            .color(WALNUT),
+                            .color(pal.text_muted),
                     );
                     ui.label(
                         RichText::new(&item.filename)
                             .font(font_bold(16.5))
-                            .color(ONYX_WARM),
+                            .color(pal.text_primary),
                     );
 
                     ui.add_space(4.0);
@@ -967,20 +1185,20 @@ impl TetherustApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
 
-                        if icon_reorder_button(ui, ReorderIcon::Down, idx + 1 < total_items)
-                            .on_hover_text("Bajar prioridad")
+                        if icon_reorder_button(ui, ReorderIcon::Down, idx + 1 < total_items, pal)
+                            .on_hover_text(t.move_down_tooltip)
                             .clicked()
                         {
                             self.manager.move_item(item.id, MoveDir::Down);
                         }
-                        if icon_reorder_button(ui, ReorderIcon::Up, idx > 0)
-                            .on_hover_text("Subir prioridad")
+                        if icon_reorder_button(ui, ReorderIcon::Up, idx > 0, pal)
+                            .on_hover_text(t.move_up_tooltip)
                             .clicked()
                         {
                             self.manager.move_item(item.id, MoveDir::Up);
                         }
-                        if icon_reorder_button(ui, ReorderIcon::Top, idx > 0)
-                            .on_hover_text("Mover al principio de la cola")
+                        if icon_reorder_button(ui, ReorderIcon::Top, idx > 0, pal)
+                            .on_hover_text(t.move_top_tooltip)
                             .clicked()
                         {
                             self.manager.move_item(item.id, MoveDir::Top);
@@ -995,11 +1213,11 @@ impl TetherustApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
 
-                    if let Some(total) = item.total_bytes.filter(|&t| t > 0) {
+                    if let Some(total) = item.total_bytes.filter(|&tot| tot > 0) {
                         ui.label(
                             RichText::new(format!("{:.1}%", frac * 100.0))
                                 .font(font_bold(15.0))
-                                .color(ONYX_WARM),
+                                .color(pal.text_primary),
                         );
                         ui.label(
                             RichText::new(format!(
@@ -1008,13 +1226,13 @@ impl TetherustApp {
                                 format_bytes(total)
                             ))
                             .font(font_sans(14.0))
-                            .color(ESPRESSO),
+                            .color(pal.text_secondary),
                         );
                     } else {
                         ui.label(
                             RichText::new(format_bytes(item.downloaded_bytes))
                                 .font(font_bold(15.0))
-                                .color(ONYX_WARM),
+                                .color(pal.text_primary),
                         );
                     }
 
@@ -1025,18 +1243,18 @@ impl TetherustApp {
                                 ui.label(
                                     RichText::new(format!("ETA {}", format_duration(eta)))
                                         .font(font_sans(14.0))
-                                        .color(ESPRESSO),
+                                        .color(pal.text_secondary),
                                 );
                                 ui.label(
                                     RichText::new("·")
                                         .font(font_sans(14.0))
-                                        .color(WALNUT),
+                                        .color(pal.text_muted),
                                 );
                             }
                             ui.label(
                                 RichText::new(format_speed(item.speed_bps))
                                     .font(font_bold(14.0))
-                                    .color(SAFFRON_DEEP),
+                                    .color(pal.accent_text),
                             );
                         }
                     });
@@ -1045,44 +1263,52 @@ impl TetherustApp {
                 ui.add_space(8.0);
 
                 let bar_color = match item.status {
-                    DownloadStatus::Downloading => SAFFRON_GLOW,
-                    DownloadStatus::Completed => ONYX_WARM,
-                    DownloadStatus::WaitingRetry { .. } => SAFFRON_GLOW.gamma_multiply(0.75),
-                    DownloadStatus::Failed { .. } => RUST_ERROR,
-                    DownloadStatus::Paused | DownloadStatus::Queued => WALNUT,
+                    DownloadStatus::Downloading => pal.accent,
+                    DownloadStatus::Completed => pal.bar_completed,
+                    DownloadStatus::WaitingRetry { .. } => pal.accent.gamma_multiply(0.75),
+                    DownloadStatus::Failed { .. } => pal.danger,
+                    DownloadStatus::Paused | DownloadStatus::Queued => pal.text_muted,
                 };
-                editorial_progress_bar(ui, frac, bar_color);
+                editorial_progress_bar(ui, frac, bar_color, pal.surface_alt);
 
                 ui.add_space(12.0);
 
-                // ─── Row 3: Destination Path + Retry Detail ──────────────────
+                // ─── Row 3: Destination Path + Retry/Error Detail ────────────
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     ui.label(
                         RichText::new(item.dest_dir.to_string_lossy().as_ref())
                             .font(font_sans(13.5))
-                            .color(ESPRESSO),
+                            .color(pal.text_secondary),
                     );
                     if let DownloadStatus::WaitingRetry { last_error, .. } = &item.status {
-                        ui.label(RichText::new("·").font(font_sans(13.5)).color(WALNUT));
+                        ui.label(
+                            RichText::new("·")
+                                .font(font_sans(13.5))
+                                .color(pal.text_muted),
+                        );
                         ui.label(
                             RichText::new(last_error)
                                 .font(font_sans(13.5))
-                                .color(SAFFRON_DEEP),
+                                .color(pal.accent_text),
                         );
                     }
                     if let DownloadStatus::Failed { reason } = &item.status {
-                        ui.label(RichText::new("·").font(font_sans(13.5)).color(WALNUT));
+                        ui.label(
+                            RichText::new("·")
+                                .font(font_sans(13.5))
+                                .color(pal.text_muted),
+                        );
                         ui.label(
                             RichText::new(reason)
                                 .font(font_sans(13.5))
-                                .color(RUST_ERROR),
+                                .color(pal.danger),
                         );
                     }
                 });
 
                 ui.add_space(14.0);
-                hairline_rule(ui, WARM_STONE.gamma_multiply(0.75));
+                hairline_rule(ui, pal.hairline.gamma_multiply(0.75));
                 ui.add_space(12.0);
 
                 // ─── Row 4: Ghost Outlined Action Buttons ────────────────────
@@ -1093,10 +1319,11 @@ impl TetherustApp {
                         DownloadStatus::Downloading | DownloadStatus::Queued => {
                             if ghost_button(
                                 ui,
-                                "PAUSAR",
-                                GhostStyle::SecondaryLight,
+                                t.pause_btn,
+                                GhostStyle::SecondaryCanvas,
                                 true,
                                 Vec2::new(0.0, 34.0),
+                                pal,
                             )
                             .clicked()
                             {
@@ -1106,10 +1333,11 @@ impl TetherustApp {
                         DownloadStatus::WaitingRetry { .. } => {
                             if ghost_button(
                                 ui,
-                                "REINTENTAR AHORA",
-                                GhostStyle::PrimaryLight,
+                                t.retry_now_btn,
+                                GhostStyle::PrimaryCanvas,
                                 true,
                                 Vec2::new(0.0, 34.0),
+                                pal,
                             )
                             .clicked()
                             {
@@ -1117,10 +1345,11 @@ impl TetherustApp {
                             }
                             if ghost_button(
                                 ui,
-                                "PAUSAR",
-                                GhostStyle::SecondaryLight,
+                                t.pause_btn,
+                                GhostStyle::SecondaryCanvas,
                                 true,
                                 Vec2::new(0.0, 34.0),
+                                pal,
                             )
                             .clicked()
                             {
@@ -1130,10 +1359,11 @@ impl TetherustApp {
                         DownloadStatus::Paused | DownloadStatus::Failed { .. } => {
                             if ghost_button(
                                 ui,
-                                "REANUDAR",
-                                GhostStyle::PrimaryLight,
+                                t.resume_btn,
+                                GhostStyle::PrimaryCanvas,
                                 true,
                                 Vec2::new(0.0, 34.0),
+                                pal,
                             )
                             .clicked()
                             {
@@ -1144,16 +1374,17 @@ impl TetherustApp {
                     }
 
                     let log_label = if item.show_logs {
-                        format!("OCULTAR LOGS ({})", item.logs.len())
+                        format!("{} ({})", t.hide_logs_word, item.logs.len())
                     } else {
-                        format!("LOGS ({})", item.logs.len())
+                        format!("{} ({})", t.logs_word, item.logs.len())
                     };
                     if ghost_button(
                         ui,
                         &log_label,
-                        GhostStyle::SecondaryLight,
+                        GhostStyle::SecondaryCanvas,
                         true,
                         Vec2::new(0.0, 34.0),
+                        pal,
                     )
                     .clicked()
                     {
@@ -1162,10 +1393,11 @@ impl TetherustApp {
 
                     if ghost_button(
                         ui,
-                        "ABRIR CARPETA",
-                        GhostStyle::SecondaryLight,
+                        t.open_folder_btn,
+                        GhostStyle::SecondaryCanvas,
                         true,
                         Vec2::new(0.0, 34.0),
+                        pal,
                     )
                     .clicked()
                     {
@@ -1177,10 +1409,11 @@ impl TetherustApp {
                         if self.confirm_remove_id == Some(item.id) {
                             if ghost_button(
                                 ui,
-                                "CANCELAR",
-                                GhostStyle::SecondaryLight,
+                                t.cancel_btn,
+                                GhostStyle::SecondaryCanvas,
                                 true,
                                 Vec2::new(0.0, 34.0),
+                                pal,
                             )
                             .clicked()
                             {
@@ -1188,12 +1421,13 @@ impl TetherustApp {
                             }
                             if ghost_button(
                                 ui,
-                                "BORRAR ARCHIVO",
-                                GhostStyle::DangerLight,
+                                t.delete_file_btn,
+                                GhostStyle::DangerCanvas,
                                 true,
                                 Vec2::new(0.0, 34.0),
+                                pal,
                             )
-                            .on_hover_text("Quitar de la lista y eliminar el archivo del disco")
+                            .on_hover_text(t.delete_file_tooltip)
                             .clicked()
                             {
                                 self.manager.remove_item(item.id, true);
@@ -1201,12 +1435,13 @@ impl TetherustApp {
                             }
                             if ghost_button(
                                 ui,
-                                "SOLO QUITAR",
-                                GhostStyle::SecondaryLight,
+                                t.remove_only_btn,
+                                GhostStyle::SecondaryCanvas,
                                 true,
                                 Vec2::new(0.0, 34.0),
+                                pal,
                             )
-                            .on_hover_text("Quitar de la lista conservando el archivo en disco")
+                            .on_hover_text(t.remove_only_tooltip)
                             .clicked()
                             {
                                 self.manager.remove_item(item.id, false);
@@ -1214,10 +1449,11 @@ impl TetherustApp {
                             }
                         } else if ghost_button(
                             ui,
-                            "QUITAR",
-                            GhostStyle::DangerLight,
+                            t.remove_btn,
+                            GhostStyle::DangerCanvas,
                             true,
                             Vec2::new(0.0, 34.0),
+                            pal,
                         )
                         .clicked()
                         {
@@ -1226,27 +1462,33 @@ impl TetherustApp {
                     });
                 });
 
-                // ─── Collapsible Verbose Wget Log Drawer (Midnight Roast) ────
+                // ─── Collapsible Verbose Wget Log Drawer ─────────────────────
                 if item.show_logs {
                     ui.add_space(14.0);
                     Frame::new()
-                        .fill(MIDNIGHT_ROAST)
+                        .fill(pal.log_bg)
                         .corner_radius(CornerRadius::ZERO)
+                        .stroke(if pal.is_dark {
+                            Stroke::new(1.0, pal.hairline)
+                        } else {
+                            Stroke::NONE
+                        })
                         .inner_margin(Margin::symmetric(16, 14))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("SALIDA VERBOSE DE WGET")
+                                    RichText::new(t.verbose_logs_title)
                                         .font(font_sans(12.5))
-                                        .color(WALNUT),
+                                        .color(pal.log_muted),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if ghost_button(
                                         ui,
-                                        "COPIAR",
+                                        t.copy_btn,
                                         GhostStyle::OnDark,
                                         true,
-                                        Vec2::new(76.0, 26.0),
+                                        Vec2::new(72.0, 26.0),
+                                        pal,
                                     )
                                     .clicked()
                                     {
@@ -1268,16 +1510,16 @@ impl TetherustApp {
                                 .show(ui, |ui| {
                                     if item.logs.is_empty() {
                                         ui.label(
-                                            RichText::new("(sin salida todavía)")
+                                            RichText::new(t.no_logs_yet)
                                                 .font(font_mono(13.0))
-                                                .color(WALNUT),
+                                                .color(pal.log_muted),
                                         );
                                     } else {
                                         for line in &item.logs {
                                             ui.label(
                                                 RichText::new(line)
                                                     .font(font_mono(13.0))
-                                                    .color(PARCHMENT),
+                                                    .color(pal.log_fg),
                                             );
                                         }
                                     }
@@ -1294,7 +1536,7 @@ impl TetherustApp {
                 Pos2::new(rect.left() + 3.0, rect.bottom()),
             );
             ui.painter()
-                .rect_filled(accent_bar, CornerRadius::ZERO, SAFFRON_GLOW);
+                .rect_filled(accent_bar, CornerRadius::ZERO, pal.accent);
         }
     }
 }
@@ -1307,12 +1549,13 @@ fn ghost_button(
     style: GhostStyle,
     enabled: bool,
     min_size: Vec2,
+    pal: &Palette,
 ) -> Response {
     let font_id = font_sans(13.5);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font_id, Color32::WHITE);
-    let pad = Vec2::new(16.0, 8.0);
+    let pad = Vec2::new(14.0, 7.0);
     let desired = Vec2::new(
         (galley.size().x + pad.x * 2.0).max(min_size.x),
         (galley.size().y + pad.y * 2.0).max(min_size.y),
@@ -1330,57 +1573,57 @@ fn ghost_button(
         let pressed = enabled && response.is_pointer_button_down_on();
 
         let (fill, border, text_color) = match style {
-            GhostStyle::PrimaryLight => {
+            GhostStyle::PrimaryCanvas => {
                 if !enabled {
-                    (Color32::TRANSPARENT, WARM_STONE, WALNUT)
+                    (Color32::TRANSPARENT, pal.hairline, pal.text_muted)
                 } else if pressed {
-                    (MIDNIGHT_ROAST, MIDNIGHT_ROAST, PARCHMENT)
+                    (pal.primary_press_bg, pal.primary_press_bg, pal.primary_hover_fg)
                 } else if hovered {
-                    (ONYX_WARM, ONYX_WARM, PARCHMENT)
+                    (pal.primary_hover_bg, pal.primary_hover_bg, pal.primary_hover_fg)
                 } else {
-                    (Color32::TRANSPARENT, ONYX_WARM, ONYX_WARM)
+                    (Color32::TRANSPARENT, pal.text_primary, pal.text_primary)
                 }
             }
-            GhostStyle::SecondaryLight => {
+            GhostStyle::SecondaryCanvas => {
                 if !enabled {
                     (
                         Color32::TRANSPARENT,
-                        WARM_STONE.gamma_multiply(0.65),
-                        WALNUT,
+                        pal.hairline.gamma_multiply(0.65),
+                        pal.text_muted,
                     )
                 } else if pressed {
-                    (ONYX_WARM, ONYX_WARM, PARCHMENT)
+                    (pal.primary_hover_bg, pal.primary_hover_bg, pal.primary_hover_fg)
                 } else if hovered {
-                    (LINEN, ONYX_WARM, ONYX_WARM)
+                    (pal.surface_alt, pal.text_primary, pal.text_primary)
                 } else {
-                    (Color32::TRANSPARENT, WARM_STONE, ONYX_WARM)
+                    (Color32::TRANSPARENT, pal.hairline, pal.text_primary)
                 }
             }
-            GhostStyle::DangerLight => {
+            GhostStyle::DangerCanvas => {
                 if !enabled {
-                    (Color32::TRANSPARENT, WARM_STONE, WALNUT)
+                    (Color32::TRANSPARENT, pal.hairline, pal.text_muted)
                 } else if pressed {
-                    (RUST_ERROR, RUST_ERROR, PARCHMENT)
+                    (pal.danger, pal.danger, pal.header_fg)
                 } else if hovered {
-                    (Color32::from_rgb(208, 189, 170), RUST_ERROR, RUST_ERROR)
+                    (pal.danger_hover_bg, pal.danger, pal.danger)
                 } else {
-                    (Color32::TRANSPARENT, WARM_STONE, RUST_ERROR)
+                    (Color32::TRANSPARENT, pal.hairline, pal.danger)
                 }
             }
             GhostStyle::OnDark => {
                 if !enabled {
-                    (Color32::TRANSPARENT, ESPRESSO, ESPRESSO)
+                    (Color32::TRANSPARENT, pal.header_rule, pal.header_muted)
                 } else if pressed {
-                    (PARCHMENT, PARCHMENT, MIDNIGHT_ROAST)
+                    (pal.header_fg, pal.header_fg, pal.header_bg)
                 } else if hovered {
-                    (Color32::from_rgb(58, 54, 48), PARCHMENT, PARCHMENT)
+                    (pal.header_input_hover, pal.header_fg, pal.header_fg)
                 } else {
-                    (Color32::TRANSPARENT, WARM_STONE, PARCHMENT)
+                    (Color32::TRANSPARENT, pal.header_subtle.gamma_multiply(0.65), pal.header_fg)
                 }
             }
         };
 
-        let stroke_w = if matches!(style, GhostStyle::PrimaryLight) && enabled {
+        let stroke_w = if matches!(style, GhostStyle::PrimaryCanvas) && enabled {
             1.25
         } else {
             1.0
@@ -1411,20 +1654,84 @@ fn ghost_button(
     response
 }
 
-fn nav_tab_button(ui: &mut egui::Ui, label: &str, active: bool) -> Response {
+fn theme_toggle_button(ui: &mut egui::Ui, mode: ThemeMode, pal: &Palette) -> Response {
+    let size = Vec2::splat(30.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let pressed = response.is_pointer_button_down_on();
+
+        let (fill, border, fg) = if pressed {
+            (pal.header_fg, pal.header_fg, pal.header_bg)
+        } else if hovered {
+            (pal.header_input_hover, pal.accent, pal.accent)
+        } else {
+            (
+                Color32::TRANSPARENT,
+                pal.header_subtle.gamma_multiply(0.65),
+                pal.header_fg,
+            )
+        };
+
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(3),
+            fill,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+
+        let c = rect.center();
+        let stroke = Stroke::new(1.25, fg);
+
+        match mode {
+            // Currently Dark -> show crisp thin-stroke Sun icon (click to switch to Light)
+            ThemeMode::Dark => {
+                painter.circle_stroke(c, 3.6, stroke);
+                for i in 0..8 {
+                    let angle = (i as f32) * TAU / 8.0;
+                    let (sin_a, cos_a) = angle.sin_cos();
+                    let p1 = Pos2::new(c.x + cos_a * 5.6, c.y + sin_a * 5.6);
+                    let p2 = Pos2::new(c.x + cos_a * 7.6, c.y + sin_a * 7.6);
+                    painter.line_segment([p1, p2], stroke);
+                }
+            }
+            // Currently Light -> show crisp thin-stroke Crescent Moon icon (click to switch to Dark)
+            ThemeMode::Light => {
+                // Draw crescent using two circles (outer stroke + masked inner offset)
+                let bg = if fill == Color32::TRANSPARENT {
+                    pal.header_bg
+                } else {
+                    fill
+                };
+                painter.circle_filled(c, 5.5, fg);
+                painter.circle_filled(Pos2::new(c.x + 2.8, c.y - 2.0), 4.6, bg);
+            }
+        }
+    }
+
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+fn nav_tab_button(ui: &mut egui::Ui, label: &str, active: bool, pal: &Palette) -> Response {
     let font_id = font_sans(13.5);
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), font_id.clone(), PARCHMENT);
+        .layout_no_wrap(label.to_string(), font_id.clone(), pal.header_fg);
     let desired = Vec2::new(galley.size().x + 8.0, 30.0);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
 
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
         let text_color = if active || hovered {
-            PARCHMENT
+            pal.header_fg
         } else {
-            WALNUT
+            pal.header_muted
         };
 
         let painter = ui.painter();
@@ -1441,7 +1748,7 @@ fn nav_tab_button(ui: &mut egui::Ui, label: &str, active: bool) -> Response {
                     Pos2::new(rect.left() + 4.0, rect.bottom() - 2.0),
                     Pos2::new(rect.right() - 4.0, rect.bottom() - 2.0),
                 ],
-                Stroke::new(1.5, SAFFRON_GLOW),
+                Stroke::new(1.5, pal.accent),
             );
         } else if hovered {
             painter.line_segment(
@@ -1449,7 +1756,7 @@ fn nav_tab_button(ui: &mut egui::Ui, label: &str, active: bool) -> Response {
                     Pos2::new(rect.left() + 4.0, rect.bottom() - 2.0),
                     Pos2::new(rect.right() - 4.0, rect.bottom() - 2.0),
                 ],
-                Stroke::new(1.0, WARM_STONE.gamma_multiply(0.5)),
+                Stroke::new(1.0, pal.header_subtle.gamma_multiply(0.5)),
             );
         }
     }
@@ -1460,9 +1767,19 @@ fn nav_tab_button(ui: &mut egui::Ui, label: &str, active: bool) -> Response {
     response
 }
 
-fn custom_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str, on_dark: bool) -> Response {
-    let font_id = font_sans(if on_dark { 13.0 } else { 14.5 });
-    let text_color = if on_dark { PARCHMENT } else { ONYX_WARM };
+fn custom_checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut bool,
+    label: &str,
+    on_dark_header: bool,
+    pal: &Palette,
+) -> Response {
+    let font_id = font_sans(if on_dark_header { 13.0 } else { 14.5 });
+    let text_color = if on_dark_header {
+        pal.header_fg
+    } else {
+        pal.text_primary
+    };
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font_id.clone(), text_color);
@@ -1483,31 +1800,31 @@ fn custom_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str, on_dark: 
             Vec2::splat(box_size),
         );
 
-        let (border, fill, check_color) = if on_dark {
+        let (border, fill, check_color) = if on_dark_header {
             (
                 if *checked {
-                    SAFFRON_GLOW
+                    pal.accent
                 } else if hovered {
-                    PARCHMENT
+                    pal.header_fg
                 } else {
-                    WALNUT
+                    pal.header_muted
                 },
                 Color32::TRANSPARENT,
-                SAFFRON_GLOW,
+                pal.accent,
             )
         } else {
             (
                 if *checked || hovered {
-                    ONYX_WARM
+                    pal.text_primary
                 } else {
-                    WARM_STONE
+                    pal.hairline
                 },
                 if *checked {
-                    ONYX_WARM
+                    pal.primary_hover_bg
                 } else {
-                    PARCHMENT_INPUT
+                    pal.input_bg
                 },
-                PARCHMENT,
+                pal.primary_hover_fg,
             )
         };
 
@@ -1528,8 +1845,8 @@ fn custom_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str, on_dark: 
             painter.line_segment([p2, p3], Stroke::new(1.6, check_color));
         }
 
-        let label_color = if on_dark && !hovered && !*checked {
-            WARM_STONE
+        let label_color = if on_dark_header && !hovered && !*checked {
+            pal.header_subtle
         } else {
             text_color
         };
@@ -1547,7 +1864,12 @@ fn custom_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str, on_dark: 
     response
 }
 
-fn icon_reorder_button(ui: &mut egui::Ui, icon: ReorderIcon, enabled: bool) -> Response {
+fn icon_reorder_button(
+    ui: &mut egui::Ui,
+    icon: ReorderIcon,
+    enabled: bool,
+    pal: &Palette,
+) -> Response {
     let size = Vec2::splat(30.0);
     let sense = if enabled {
         Sense::click()
@@ -1563,15 +1885,15 @@ fn icon_reorder_button(ui: &mut egui::Ui, icon: ReorderIcon, enabled: bool) -> R
         let (fill, border, fg) = if !enabled {
             (
                 Color32::TRANSPARENT,
-                WARM_STONE.gamma_multiply(0.5),
-                WARM_STONE,
+                pal.hairline.gamma_multiply(0.5),
+                pal.hairline,
             )
         } else if pressed {
-            (ONYX_WARM, ONYX_WARM, PARCHMENT)
+            (pal.primary_hover_bg, pal.primary_hover_bg, pal.primary_hover_fg)
         } else if hovered {
-            (LINEN, ONYX_WARM, ONYX_WARM)
+            (pal.surface_alt, pal.text_primary, pal.text_primary)
         } else {
-            (Color32::TRANSPARENT, WARM_STONE, ONYX_WARM)
+            (Color32::TRANSPARENT, pal.hairline, pal.text_primary)
         };
 
         let painter = ui.painter();
@@ -1587,12 +1909,10 @@ fn icon_reorder_button(ui: &mut egui::Ui, icon: ReorderIcon, enabled: bool) -> R
         let stroke = Stroke::new(1.3, fg);
         match icon {
             ReorderIcon::Top => {
-                // Horizontal bar on top
                 painter.line_segment(
                     [Pos2::new(c.x - 5.0, c.y - 5.0), Pos2::new(c.x + 5.0, c.y - 5.0)],
                     stroke,
                 );
-                // Up arrow stem + chevron
                 painter.line_segment(
                     [Pos2::new(c.x, c.y - 2.0), Pos2::new(c.x, c.y + 5.5)],
                     stroke,
@@ -1649,23 +1969,28 @@ fn styled_text_input(
     hint: &str,
     size: Vec2,
     interactive: bool,
+    pal: &Palette,
 ) -> Response {
     ui.scope(|ui| {
         let visuals = &mut ui.visuals_mut();
-        visuals.extreme_bg_color = PARCHMENT_INPUT;
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, WARM_STONE);
+        visuals.extreme_bg_color = pal.input_bg;
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.hairline);
         visuals.widgets.inactive.corner_radius = CornerRadius::same(3);
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ESPRESSO);
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.text_secondary);
         visuals.widgets.hovered.corner_radius = CornerRadius::same(3);
-        visuals.selection.stroke = Stroke::new(1.25, ONYX_WARM);
+        visuals.selection.stroke = Stroke::new(1.25, pal.text_primary);
 
         let v_pad = ((size.y - 20.0) * 0.5).clamp(6.0, 14.0) as i8;
         ui.add_sized(
             size,
             TextEdit::singleline(text)
                 .font(font_sans(15.0))
-                .text_color(ONYX_WARM)
-                .hint_text(RichText::new(hint).font(font_sans(15.0)).color(WALNUT))
+                .text_color(pal.text_primary)
+                .hint_text(
+                    RichText::new(hint)
+                        .font(font_sans(15.0))
+                        .color(pal.text_muted),
+                )
                 .margin(Margin::symmetric(14, v_pad))
                 .interactive(interactive),
         )
@@ -1679,14 +2004,15 @@ fn dark_drag_value(
     range: std::ops::RangeInclusive<usize>,
     speed: f64,
     suffix: &str,
+    pal: &Palette,
 ) -> Response {
     ui.scope(|ui| {
-        apply_dark_input_visuals(ui);
+        apply_dark_input_visuals(ui, pal);
         let mut dv = egui::DragValue::new(value).range(range).speed(speed);
         if !suffix.is_empty() {
             dv = dv.suffix(suffix);
         }
-        ui.add_sized([48.0, 28.0], dv)
+        ui.add_sized([46.0, 28.0], dv)
     })
     .inner
 }
@@ -1696,50 +2022,54 @@ fn dark_drag_value_u64(
     value: &mut u64,
     range: std::ops::RangeInclusive<u64>,
     suffix: &str,
+    pal: &Palette,
 ) -> Response {
     ui.scope(|ui| {
-        apply_dark_input_visuals(ui);
+        apply_dark_input_visuals(ui, pal);
         ui.add_sized(
-            [56.0, 28.0],
+            [52.0, 28.0],
             egui::DragValue::new(value).range(range).suffix(suffix),
         )
     })
     .inner
 }
 
-fn apply_dark_input_visuals(ui: &mut egui::Ui) {
+fn apply_dark_input_visuals(ui: &mut egui::Ui, pal: &Palette) {
     let v = ui.visuals_mut();
-    v.override_text_color = Some(PARCHMENT);
-    v.extreme_bg_color = Color32::from_rgb(54, 50, 45);
-    v.widgets.inactive.bg_fill = Color32::from_rgb(54, 50, 45);
-    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(54, 50, 45);
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, ESPRESSO);
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0, PARCHMENT);
+    v.override_text_color = Some(pal.header_fg);
+    v.extreme_bg_color = pal.header_input_bg;
+    v.widgets.inactive.bg_fill = pal.header_input_bg;
+    v.widgets.inactive.weak_bg_fill = pal.header_input_bg;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.header_rule);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0, pal.header_fg);
     v.widgets.inactive.corner_radius = CornerRadius::same(3);
-    v.widgets.hovered.bg_fill = Color32::from_rgb(66, 61, 55);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(66, 61, 55);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, SAFFRON_GLOW);
-    v.widgets.hovered.fg_stroke = Stroke::new(1.0, PARCHMENT);
+    v.widgets.hovered.bg_fill = pal.header_input_hover;
+    v.widgets.hovered.weak_bg_fill = pal.header_input_hover;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.accent);
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0, pal.header_fg);
     v.widgets.hovered.corner_radius = CornerRadius::same(3);
-    v.widgets.active.bg_fill = Color32::from_rgb(66, 61, 55);
-    v.widgets.active.bg_stroke = Stroke::new(1.0, SAFFRON_GLOW);
-    v.widgets.active.fg_stroke = Stroke::new(1.0, PARCHMENT);
+    v.widgets.active.bg_fill = pal.header_input_hover;
+    v.widgets.active.bg_stroke = Stroke::new(1.0, pal.accent);
+    v.widgets.active.fg_stroke = Stroke::new(1.0, pal.header_fg);
 }
 
-fn editorial_progress_bar(ui: &mut egui::Ui, fraction: f32, fill_color: Color32) {
+fn editorial_progress_bar(
+    ui: &mut egui::Ui,
+    fraction: f32,
+    fill_color: Color32,
+    track_color: Color32,
+) {
     let desired = Vec2::new(ui.available_width(), 6.0);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        // Sharp 0px track in Linen
-        painter.rect_filled(rect, CornerRadius::ZERO, LINEN);
+        painter.rect_filled(rect, CornerRadius::ZERO, track_color);
 
         let clamped = fraction.clamp(0.0, 1.0);
         if clamped > 0.0 {
             let fill_w = (rect.width() * clamped).max(2.0);
-            let fill_rect =
-                Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height()));
+            let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height()));
             painter.rect_filled(fill_rect, CornerRadius::ZERO, fill_color);
         }
     }
@@ -1758,7 +2088,7 @@ fn hairline_rule(ui: &mut egui::Ui, color: Color32) {
     }
 }
 
-fn dark_vertical_rule(ui: &mut egui::Ui, height: f32) {
+fn vertical_rule(ui: &mut egui::Ui, height: f32, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, height), Sense::hover());
     if ui.is_rect_visible(rect) {
         ui.painter().line_segment(
@@ -1766,20 +2096,7 @@ fn dark_vertical_rule(ui: &mut egui::Ui, height: f32) {
                 Pos2::new(rect.center().x, rect.top()),
                 Pos2::new(rect.center().x, rect.bottom()),
             ],
-            Stroke::new(1.0, Color32::from_rgb(68, 63, 57)),
-        );
-    }
-}
-
-fn light_vertical_rule(ui: &mut egui::Ui, height: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, height), Sense::hover());
-    if ui.is_rect_visible(rect) {
-        ui.painter().line_segment(
-            [
-                Pos2::new(rect.center().x, rect.top()),
-                Pos2::new(rect.center().x, rect.bottom()),
-            ],
-            Stroke::new(1.0, WARM_STONE),
+            Stroke::new(1.0, color),
         );
     }
 }
@@ -1791,27 +2108,33 @@ fn draw_accent_dot(ui: &mut egui::Ui, color: Color32, radius: f32) {
     }
 }
 
-fn modal_frame() -> Frame {
+fn modal_frame(pal: &Palette) -> Frame {
+    let border = if pal.is_dark {
+        pal.hairline
+    } else {
+        pal.text_primary
+    };
     Frame::new()
-        .fill(PARCHMENT)
+        .fill(pal.canvas_bg)
         .corner_radius(CornerRadius::ZERO)
-        .stroke(Stroke::new(1.0, ONYX_WARM))
+        .stroke(Stroke::new(1.0, border))
         .shadow(Shadow::NONE)
         .inner_margin(Margin::symmetric(28, 24))
 }
 
-fn dim_modal_backdrop(ctx: &egui::Context, id: &str) {
+fn dim_modal_backdrop(ctx: &egui::Context, id: &str, pal: &Palette) {
     let screen = ctx.screen_rect();
+    let overlay = if pal.is_dark {
+        Color32::from_rgba_unmultiplied(15, 13, 11, 185)
+    } else {
+        Color32::from_rgba_unmultiplied(41, 38, 34, 155)
+    };
     egui::Area::new(egui::Id::new(id))
         .order(egui::Order::Middle)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
-            ui.painter().rect_filled(
-                rect,
-                CornerRadius::ZERO,
-                Color32::from_rgba_unmultiplied(41, 38, 34, 155),
-            );
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, overlay);
         });
 }
 
@@ -1839,20 +2162,17 @@ fn configure_fonts(ctx: &egui::Context) {
         ))),
     );
 
-    // Primary UI proportional font: DM Sans Medium (weight 500)
     fonts
         .families
         .entry(FontFamily::Proportional)
         .or_default()
         .insert(0, "dm_sans_medium".to_owned());
 
-    // Bold sans family: DM Sans Bold (weight 700)
     fonts.families.insert(
         FontFamily::Name(FONT_SANS_BOLD.into()),
         vec!["dm_sans_bold".to_owned(), "dm_sans_medium".to_owned()],
     );
 
-    // Whisper-weight editorial display serif: Cormorant Garamond Light (weight 300)
     fonts.families.insert(
         FontFamily::Name(FONT_SERIF.into()),
         vec!["cormorant_light".to_owned(), "dm_sans_medium".to_owned()],
@@ -1861,7 +2181,7 @@ fn configure_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-fn apply_theme(ctx: &egui::Context) {
+fn apply_theme(ctx: &egui::Context, pal: &Palette) {
     let mut style = (*ctx.style()).clone();
 
     style.text_styles.insert(TextStyle::Small, font_sans(13.0));
@@ -1881,42 +2201,46 @@ fn apply_theme(ctx: &egui::Context) {
     style.spacing.interact_size = Vec2::new(40.0, 32.0);
     style.spacing.scroll.bar_width = 7.0;
 
-    let mut visuals = egui::Visuals::light();
-    visuals.panel_fill = PARCHMENT;
-    visuals.window_fill = PARCHMENT;
-    visuals.window_stroke = Stroke::new(1.0, ONYX_WARM);
+    let mut visuals = if pal.is_dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.panel_fill = pal.canvas_bg;
+    visuals.window_fill = pal.canvas_bg;
+    visuals.window_stroke = Stroke::new(1.0, pal.hairline);
     visuals.window_corner_radius = CornerRadius::ZERO;
     visuals.window_shadow = Shadow::NONE;
     visuals.popup_shadow = Shadow::NONE;
-    visuals.override_text_color = Some(ONYX_WARM);
-    visuals.extreme_bg_color = PARCHMENT_INPUT;
-    visuals.faint_bg_color = LINEN;
-    visuals.selection.bg_fill = SAFFRON_GLOW.gamma_multiply(0.38);
-    visuals.selection.stroke = Stroke::new(1.25, ONYX_WARM);
+    visuals.override_text_color = Some(pal.text_primary);
+    visuals.extreme_bg_color = pal.input_bg;
+    visuals.faint_bg_color = pal.surface_alt;
+    visuals.selection.bg_fill = pal.accent.gamma_multiply(0.35);
+    visuals.selection.stroke = Stroke::new(1.25, pal.text_primary);
 
-    visuals.widgets.noninteractive.bg_fill = PARCHMENT;
-    visuals.widgets.noninteractive.weak_bg_fill = PARCHMENT;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, WARM_STONE);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, ONYX_WARM);
+    visuals.widgets.noninteractive.bg_fill = pal.canvas_bg;
+    visuals.widgets.noninteractive.weak_bg_fill = pal.canvas_bg;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, pal.hairline);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, pal.text_primary);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::ZERO;
 
     visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
     visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, WARM_STONE);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, ONYX_WARM);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.hairline);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, pal.text_primary);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(3);
 
-    visuals.widgets.hovered.bg_fill = LINEN;
-    visuals.widgets.hovered.weak_bg_fill = LINEN;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ONYX_WARM);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, ONYX_WARM);
+    visuals.widgets.hovered.bg_fill = pal.surface_alt;
+    visuals.widgets.hovered.weak_bg_fill = pal.surface_alt;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.text_primary);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, pal.text_primary);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(3);
     visuals.widgets.hovered.expansion = 0.0;
 
-    visuals.widgets.active.bg_fill = ONYX_WARM;
-    visuals.widgets.active.weak_bg_fill = ONYX_WARM;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, ONYX_WARM);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, PARCHMENT);
+    visuals.widgets.active.bg_fill = pal.primary_hover_bg;
+    visuals.widgets.active.weak_bg_fill = pal.primary_hover_bg;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, pal.primary_hover_bg);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, pal.primary_hover_fg);
     visuals.widgets.active.corner_radius = CornerRadius::same(3);
     visuals.widgets.active.expansion = 0.0;
 
