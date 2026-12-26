@@ -8,6 +8,8 @@
 
 Desktop download manager written in Rust on top of `wget`, built for large files over unstable connections.
 
+<img width="1916" height="1004" alt="Screenshot_20261226_011551" src="https://github.com/user-attachments/assets/351c719b-30a8-4b70-97c6-9f4ceb1ce465" />
+
 ## What it does
 
 - Validates a URL before downloading (`wget --spider -S`), shows total file size, filename, and whether the server supports resume, then asks for confirmation.
