@@ -54,12 +54,16 @@ if command -v dpkg-deb >/dev/null 2>&1; then
     "$DEB_STAGE/DEBIAN" \
     "$DEB_STAGE/usr/bin" \
     "$DEB_STAGE/usr/share/applications" \
-    "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps"
+    "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps" \
+    "$DEB_STAGE/usr/share/icons/hicolor/256x256/apps"
 
   cp "$BIN_PATH" "$DEB_STAGE/usr/bin/tetherust"
   chmod 755 "$DEB_STAGE/usr/bin/tetherust"
   cp assets/tetherust.desktop "$DEB_STAGE/usr/share/applications/tetherust.desktop"
   cp assets/tetherust.svg "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps/tetherust.svg"
+  if [ -f assets/tetherust.png ]; then
+    cp assets/tetherust.png "$DEB_STAGE/usr/share/icons/hicolor/256x256/apps/tetherust.png"
+  fi
 
   INSTALLED_SIZE="$(du -sk "$DEB_STAGE/usr" | cut -f1)"
   cat > "$DEB_STAGE/DEBIAN/control" <<EOF
@@ -77,13 +81,42 @@ Description: Resilient wget-backed download manager
  ordering and per-download logs.
 EOF
 
-  chmod 755 "$DEB_STAGE" "$DEB_STAGE/DEBIAN" "$DEB_STAGE/usr" "$DEB_STAGE/usr/bin" \
+  cat > "$DEB_STAGE/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+fi
+exit 0
+EOF
+
+  cat > "$DEB_STAGE/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+fi
+exit 0
+EOF
+
+  chmod 755 "$DEB_STAGE" "$DEB_STAGE/DEBIAN" "$DEB_STAGE/DEBIAN/postinst" "$DEB_STAGE/DEBIAN/postrm" \
+    "$DEB_STAGE/usr" "$DEB_STAGE/usr/bin" \
     "$DEB_STAGE/usr/share" "$DEB_STAGE/usr/share/applications" \
     "$DEB_STAGE/usr/share/icons" "$DEB_STAGE/usr/share/icons/hicolor" \
-    "$DEB_STAGE/usr/share/icons/hicolor/scalable" "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps"
+    "$DEB_STAGE/usr/share/icons/hicolor/scalable" "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps" \
+    "$DEB_STAGE/usr/share/icons/hicolor/256x256" "$DEB_STAGE/usr/share/icons/hicolor/256x256/apps"
   chmod 644 "$DEB_STAGE/DEBIAN/control" \
     "$DEB_STAGE/usr/share/applications/tetherust.desktop" \
     "$DEB_STAGE/usr/share/icons/hicolor/scalable/apps/tetherust.svg"
+  if [ -f "$DEB_STAGE/usr/share/icons/hicolor/256x256/apps/tetherust.png" ]; then
+    chmod 644 "$DEB_STAGE/usr/share/icons/hicolor/256x256/apps/tetherust.png"
+  fi
 
   dpkg-deb --root-owner-group --build "$DEB_STAGE" "$DIST_DIR/tetherust_${VERSION}_${ARCH_DEB}.deb" >/dev/null
   echo "Built: dist/tetherust_${VERSION}_${ARCH_DEB}.deb"
@@ -96,7 +129,8 @@ APPDIR="$BUILD_DIR/AppDir"
 mkdir -p \
   "$APPDIR/usr/bin" \
   "$APPDIR/usr/share/applications" \
-  "$APPDIR/usr/share/icons/hicolor/scalable/apps"
+  "$APPDIR/usr/share/icons/hicolor/scalable/apps" \
+  "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 
 cp "$BIN_PATH" "$APPDIR/usr/bin/tetherust"
 chmod 755 "$APPDIR/usr/bin/tetherust"
@@ -104,6 +138,10 @@ cp assets/tetherust.desktop "$APPDIR/tetherust.desktop"
 cp assets/tetherust.desktop "$APPDIR/usr/share/applications/tetherust.desktop"
 cp assets/tetherust.svg "$APPDIR/tetherust.svg"
 cp assets/tetherust.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/tetherust.svg"
+if [ -f assets/tetherust.png ]; then
+  cp assets/tetherust.png "$APPDIR/tetherust.png"
+  cp assets/tetherust.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/tetherust.png"
+fi
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh

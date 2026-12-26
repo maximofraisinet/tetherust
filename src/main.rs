@@ -12,6 +12,7 @@ use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
+        .with_app_id("tetherust")
         .with_title("tetherust")
         .with_inner_size([1120.0, 740.0])
         .with_min_inner_size([900.0, 540.0]);
