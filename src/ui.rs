@@ -1,5 +1,6 @@
 use crate::dialogs::{open_folder_in_file_manager, pick_folder_blocking};
 use crate::i18n::{self, Strings};
+use crate::icon;
 use crate::manager::{DownloadManager, MoveDir, ValidationState};
 use crate::model::{
     DownloadItem, DownloadStatus, ExecutionMode, Language, ThemeMode, ValidationResult,
@@ -8,7 +9,7 @@ use crate::model::{
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
     Layout, Margin, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shadow, Stroke,
-    StrokeKind, TextEdit, TextStyle, Vec2,
+    StrokeKind, TextEdit, TextStyle, TextureHandle, Vec2,
 };
 use std::f32::consts::TAU;
 use std::path::PathBuf;
@@ -190,6 +191,7 @@ pub struct TetherustApp {
     confirm_remove_id: Option<u64>,
     folder_rx: Option<(FolderPickerTarget, Receiver<Option<PathBuf>>)>,
     applied_theme: ThemeMode,
+    logo_texture: Option<TextureHandle>,
 }
 
 impl TetherustApp {
@@ -198,6 +200,7 @@ impl TetherustApp {
         let manager = DownloadManager::new();
         let initial_theme = manager.state.lock().unwrap().settings.theme;
         apply_theme(&cc.egui_ctx, &Palette::for_mode(initial_theme));
+        let logo_texture = icon::load_logo_texture(&cc.egui_ctx);
         Self {
             manager,
             url_input: String::new(),
@@ -205,6 +208,7 @@ impl TetherustApp {
             confirm_remove_id: None,
             folder_rx: None,
             applied_theme: initial_theme,
+            logo_texture,
         }
     }
 
@@ -335,7 +339,10 @@ impl eframe::App for TetherustApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
 
-                    // Whisper-weight serif wordmark
+                    // Original SVG brand emblem + whisper-weight serif wordmark
+                    if let Some(logo) = &self.logo_texture {
+                        ui.add(egui::Image::new((logo.id(), Vec2::splat(30.0))));
+                    }
                     ui.label(
                         RichText::new("TETHERUST")
                             .font(font_serif(29.0))
@@ -740,8 +747,12 @@ impl eframe::App for TetherustApp {
 
                 // ─── Queue List or Editorial Empty State ─────────────────────
                 if items.is_empty() {
-                    ui.add_space(44.0);
+                    ui.add_space(36.0);
                     ui.vertical(|ui| {
+                        if let Some(logo) = &self.logo_texture {
+                            ui.add(egui::Image::new((logo.id(), Vec2::splat(56.0))));
+                            ui.add_space(18.0);
+                        }
                         ui.label(
                             RichText::new(t.queue_heading)
                                 .font(font_sans(13.0))

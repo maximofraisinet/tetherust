@@ -1,6 +1,10 @@
+<p align="left">
+  <img src="assets/tetherust.svg" alt="tetherust emblem" width="72" height="72" />
+</p>
+
 # tetherust
 
-**Current version:** `v0.2.0`
+**Current version:** `v0.3.0`
 
 Desktop download manager written in Rust on top of `wget`, built for large files over unstable connections.
 

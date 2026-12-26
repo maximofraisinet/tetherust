@@ -1,6 +1,6 @@
 [package]
 name = "tetherust"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Resilient wget-backed download manager with queue ordering and GUI"
 license = "MIT"
@@ -14,6 +14,7 @@ eframe = { version = "0.31", default-features = false, features = [
     "x11",
 ] }
 egui = "0.31"
+resvg = "0.45"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
