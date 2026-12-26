@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=tetherust
+Comment=Resilient wget-backed download manager
+Exec=tetherust
+Icon=tetherust
+Terminal=false
+Categories=Network;FileTransfer;
+StartupWMClass=tetherust

@@ -1,0 +1,26 @@
+[package]
+name = "tetherust"
+version = "0.1.0"
+edition = "2024"
+description = "Resilient wget-backed download manager with queue ordering and GUI"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+egui = "0.31"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+dirs = "6"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

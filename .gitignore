@@ -1,0 +1,26 @@
+# Rust build artifacts (Cargo.lock is intentionally tracked for binary crates)
+/target/
+**/*.rs.bk
+*.pdb
+
+# Packaging and release outputs
+/dist/
+/AppDir/
+*.deb
+*.AppImage
+*.tar.gz
+
+# Local logs and temporary files
+*.log
+*.tmp
+
+# Editors and IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db

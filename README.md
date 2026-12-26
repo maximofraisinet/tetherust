@@ -1,0 +1,45 @@
+# tetherust
+
+Desktop download manager written in Rust on top of `wget`, built for large files over unstable connections.
+
+## What it does
+
+- Validates a URL before downloading (`wget --spider -S`), shows total file size, filename, and whether the server supports resume, then asks for confirmation.
+- Runs `wget -c` in the background and keeps retrying on network/DNS drops without losing progress.
+- Supports serial (one at a time) or parallel downloads with a configurable concurrency limit.
+- Lets you reorder queue priority, pause/resume individually or globally, and pick the destination folder per file.
+- Saves queue state to disk (`~/.local/share/tetherust/state.json`) so interrupted downloads resume after closing or rebooting.
+- Shows live `wget` output per download.
+
+## Requirements
+
+- Linux (Wayland or X11)
+- `wget` in `PATH`
+- Optional: `kdialog` or `zenity` for the native folder picker
+
+## Install
+
+Download a build from [Releases](../../releases):
+
+- **Debian / Ubuntu:** `sudo apt install ./tetherust_<version>_amd64.deb`
+- **AppImage:** `chmod +x tetherust-<version>-x86_64.AppImage && ./tetherust-<version>-x86_64.AppImage`
+- **Tarball:** extract and run `./tetherust`
+
+## Build from source
+
+```bash
+cargo build --release
+./target/release/tetherust
+```
+
+## Packaging
+
+```bash
+./scripts/package.sh
+```
+
+Generates the `.tar.gz` binary archive and `.deb` package under `dist/`. Pass `--fetch-appimagetool` to also build the `.AppImage`. Pushing a `v*` git tag runs `.github/workflows/release.yml` and attaches all three artifacts to the GitHub Release.
+
+## License
+
+MIT
