@@ -28,10 +28,18 @@ pub enum WorkerEvent {
 
 pub struct WorkerHandle {
     stop_flag: Arc<AtomicBool>,
+    silent_flag: Arc<AtomicBool>,
 }
 
 impl WorkerHandle {
     pub fn stop(&self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+    }
+
+    /// Stops the worker without emitting `WorkerEvent::Stopped` (used when
+    /// seamlessly restarting `wget -c` with an updated `--limit-rate`).
+    pub fn stop_silently(&self) {
+        self.silent_flag.store(true, Ordering::SeqCst);
         self.stop_flag.store(true, Ordering::SeqCst);
     }
 }
@@ -41,13 +49,16 @@ pub fn spawn_wget_worker<F>(
     dest_path: PathBuf,
     known_total: Option<u64>,
     timeout_secs: u64,
+    max_speed_kib: Option<u64>,
     on_event: F,
 ) -> WorkerHandle
 where
     F: Fn(WorkerEvent) + Send + Sync + 'static,
 {
     let stop_flag = Arc::new(AtomicBool::new(false));
+    let silent_flag = Arc::new(AtomicBool::new(false));
     let stop_clone = Arc::clone(&stop_flag);
+    let silent_clone = Arc::clone(&silent_flag);
     let cb = Arc::new(on_event);
 
     thread::spawn(move || {
@@ -60,10 +71,18 @@ where
             }
         }
 
-        cb(WorkerEvent::Log(format!(
-            "[tetherust] Starting wget -c -> {}",
-            dest_path.display()
-        )));
+        if let Some(kib) = max_speed_kib {
+            cb(WorkerEvent::Log(format!(
+                "[tetherust] Starting wget -c (limit: {:.1} MB/s) -> {}",
+                kib as f64 / 1024.0,
+                dest_path.display()
+            )));
+        } else {
+            cb(WorkerEvent::Log(format!(
+                "[tetherust] Starting wget -c -> {}",
+                dest_path.display()
+            )));
+        }
 
         let mut cmd = Command::new("wget");
         cmd.env("LC_ALL", "C")
@@ -72,8 +91,11 @@ where
             .arg(format!("--timeout={}", timeout_secs.clamp(5, 120)))
             .arg(format!("--connect-timeout={}", timeout_secs.clamp(5, 60)))
             .arg(format!("--read-timeout={}", timeout_secs.clamp(5, 120)))
-            .arg("--progress=dot:mega")
-            .arg("-O")
+            .arg("--progress=dot:mega");
+        if let Some(kib) = max_speed_kib {
+            cmd.arg(format!("--limit-rate={kib}k"));
+        }
+        cmd.arg("-O")
             .arg(&dest_path)
             .arg("--")
             .arg(&url)
@@ -139,8 +161,10 @@ where
             if stop_clone.load(Ordering::SeqCst) {
                 let _ = child.kill();
                 let _ = child.wait();
-                cb(WorkerEvent::Log("[tetherust] Stopped by user.".to_string()));
-                cb(WorkerEvent::Stopped);
+                if !silent_clone.load(Ordering::SeqCst) {
+                    cb(WorkerEvent::Log("[tetherust] Stopped by user.".to_string()));
+                    cb(WorkerEvent::Stopped);
+                }
                 return;
             }
 
@@ -166,18 +190,22 @@ where
                     _ => None,
                 };
 
-                cb(WorkerEvent::Progress {
-                    downloaded_bytes: cur_bytes,
-                    total_bytes,
-                    speed_bps: smoothed_speed,
-                    eta_secs,
-                });
+                if !silent_clone.load(Ordering::SeqCst) {
+                    cb(WorkerEvent::Progress {
+                        downloaded_bytes: cur_bytes,
+                        total_bytes,
+                        speed_bps: smoothed_speed,
+                        eta_secs,
+                    });
+                }
             }
 
             match child.try_wait() {
                 Ok(Some(status)) => {
                     if stop_clone.load(Ordering::SeqCst) {
-                        cb(WorkerEvent::Stopped);
+                        if !silent_clone.load(Ordering::SeqCst) {
+                            cb(WorkerEvent::Stopped);
+                        }
                         return;
                     }
                     let final_bytes = fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(last_bytes);
@@ -220,5 +248,8 @@ where
         }
     });
 
-    WorkerHandle { stop_flag }
+    WorkerHandle {
+        stop_flag,
+        silent_flag,
+    }
 }

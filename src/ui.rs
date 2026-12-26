@@ -4,13 +4,15 @@ use crate::icon;
 use crate::manager::{DownloadManager, MoveDir, ValidationState};
 use crate::model::{
     DownloadItem, DownloadStatus, ExecutionMode, Language, ThemeMode, ValidationResult,
-    format_bytes, format_duration, format_speed, now_epoch_ms,
+    format_bytes, format_duration, format_speed, format_speed_limit_mbps,
+    normalize_speed_limit_mbps, now_epoch_ms,
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
     Layout, Margin, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shadow, Stroke,
     StrokeKind, TextEdit, TextStyle, TextureHandle, Vec2,
 };
+use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -182,6 +184,7 @@ struct PendingConfirm {
     filename: String,
     dest_dir: String,
     insert_at_top: bool,
+    max_speed_mbps: f64,
 }
 
 pub struct TetherustApp {
@@ -192,6 +195,7 @@ pub struct TetherustApp {
     folder_rx: Option<(FolderPickerTarget, Receiver<Option<PathBuf>>)>,
     applied_theme: ThemeMode,
     logo_texture: Option<TextureHandle>,
+    speed_drafts: HashMap<u64, f64>,
 }
 
 impl TetherustApp {
@@ -209,6 +213,7 @@ impl TetherustApp {
             folder_rx: None,
             applied_theme: initial_theme,
             logo_texture,
+            speed_drafts: HashMap::new(),
         }
     }
 
@@ -265,6 +270,7 @@ impl TetherustApp {
                     filename: info.filename.clone(),
                     dest_dir: default_dir.to_string_lossy().to_string(),
                     insert_at_top: false,
+                    max_speed_mbps: 0.0,
                     info,
                 });
             }
@@ -1012,6 +1018,36 @@ impl TetherustApp {
                                 }
                             });
                             ui.end_row();
+
+                            ui.label(
+                                RichText::new(t.speed_limit_label)
+                                    .font(font_sans(13.0))
+                                    .color(pal.text_secondary),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                canvas_speed_drag_value(
+                                    ui,
+                                    &mut confirm.max_speed_mbps,
+                                    t.speed_unlimited,
+                                    Vec2::new(136.0, 36.0),
+                                    pal,
+                                )
+                                .on_hover_text(t.speed_limit_tooltip);
+                                if confirm.max_speed_mbps >= 0.05
+                                    && clear_limit_icon_button(ui, 36.0, pal)
+                                        .on_hover_text(t.clear_limit_tooltip)
+                                        .clicked()
+                                {
+                                    confirm.max_speed_mbps = 0.0;
+                                }
+                                ui.label(
+                                    RichText::new(t.speed_limit_hint)
+                                        .font(font_sans(13.0))
+                                        .color(pal.text_muted),
+                                );
+                            });
+                            ui.end_row();
                         });
 
                     ui.add_space(14.0);
@@ -1096,6 +1132,7 @@ impl TetherustApp {
                         confirm.info.total_bytes,
                         confirm.info.supports_resume,
                         confirm.insert_at_top,
+                        normalize_speed_limit_mbps(confirm.max_speed_mbps),
                     );
                     self.url_input.clear();
                 }
@@ -1262,11 +1299,46 @@ impl TetherustApp {
                                         .color(pal.text_muted),
                                 );
                             }
+                            if let Some(limit) = item.max_speed_mbps {
+                                Frame::new()
+                                    .fill(pal.surface_alt)
+                                    .corner_radius(CornerRadius::same(3))
+                                    .inner_margin(Margin::symmetric(7, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} {}",
+                                                t.max_cap_prefix,
+                                                format_speed_limit_mbps(limit)
+                                            ))
+                                            .font(font_sans(12.5))
+                                            .color(pal.text_secondary),
+                                        );
+                                    });
+                            }
                             ui.label(
                                 RichText::new(format_speed(item.speed_bps))
                                     .font(font_bold(14.0))
                                     .color(pal.accent_text),
                             );
+                        } else if !item.status.is_finished() {
+                            if let Some(limit) = item.max_speed_mbps {
+                                Frame::new()
+                                    .fill(pal.surface_alt)
+                                    .corner_radius(CornerRadius::same(3))
+                                    .inner_margin(Margin::symmetric(7, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} {}",
+                                                t.max_cap_prefix,
+                                                format_speed_limit_mbps(limit)
+                                            ))
+                                            .font(font_sans(12.5))
+                                            .color(pal.text_secondary),
+                                        );
+                                    });
+                            }
                         }
                     });
                 });
@@ -1413,6 +1485,53 @@ impl TetherustApp {
                     .clicked()
                     {
                         open_folder_in_file_manager(&item.dest_dir);
+                    }
+
+                    // Per-download max speed limit (MB/s)
+                    if !item.status.is_finished() {
+                        ui.add_space(2.0);
+                        vertical_rule(ui, 20.0, pal.hairline);
+                        ui.add_space(2.0);
+
+                        ui.label(
+                            RichText::new(t.speed_limit_short)
+                                .font(font_sans(12.5))
+                                .color(pal.text_secondary),
+                        );
+
+                        let mut draft = self
+                            .speed_drafts
+                            .get(&item.id)
+                            .copied()
+                            .unwrap_or_else(|| item.max_speed_mbps.unwrap_or(0.0));
+
+                        let drag_resp = canvas_speed_drag_value(
+                            ui,
+                            &mut draft,
+                            t.speed_unlimited,
+                            Vec2::new(118.0, 34.0),
+                            pal,
+                        )
+                        .on_hover_text(t.speed_limit_tooltip);
+
+                        if drag_resp.changed() || drag_resp.dragged() || drag_resp.has_focus() {
+                            self.speed_drafts.insert(item.id, draft);
+                        }
+
+                        if drag_resp.drag_stopped() || drag_resp.lost_focus() {
+                            let committed = self.speed_drafts.remove(&item.id).unwrap_or(draft);
+                            self.manager
+                                .set_item_speed_limit(item.id, normalize_speed_limit_mbps(committed));
+                        }
+
+                        if draft >= 0.05
+                            && clear_limit_icon_button(ui, 34.0, pal)
+                                .on_hover_text(t.clear_limit_tooltip)
+                                .clicked()
+                        {
+                            self.speed_drafts.remove(&item.id);
+                            self.manager.set_item_speed_limit(item.id, None);
+                        }
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2043,6 +2162,108 @@ fn dark_drag_value_u64(
         )
     })
     .inner
+}
+
+fn canvas_speed_drag_value(
+    ui: &mut egui::Ui,
+    value: &mut f64,
+    unlimited_label: &'static str,
+    size: Vec2,
+    pal: &Palette,
+) -> Response {
+    let is_limited = *value >= 0.05;
+    ui.scope(|ui| {
+        let v = ui.visuals_mut();
+        v.override_text_color = Some(if is_limited {
+            pal.accent_text
+        } else {
+            pal.text_secondary
+        });
+        v.extreme_bg_color = pal.input_bg;
+        v.widgets.inactive.bg_fill = pal.input_bg;
+        v.widgets.inactive.weak_bg_fill = pal.input_bg;
+        v.widgets.inactive.bg_stroke = Stroke::new(
+            1.0,
+            if is_limited { pal.accent } else { pal.hairline },
+        );
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0, pal.text_primary);
+        v.widgets.inactive.corner_radius = CornerRadius::same(3);
+
+        v.widgets.hovered.bg_fill = pal.surface_alt;
+        v.widgets.hovered.weak_bg_fill = pal.surface_alt;
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.text_primary);
+        v.widgets.hovered.fg_stroke = Stroke::new(1.0, pal.text_primary);
+        v.widgets.hovered.corner_radius = CornerRadius::same(3);
+
+        v.widgets.active.bg_fill = pal.input_bg;
+        v.widgets.active.weak_bg_fill = pal.input_bg;
+        v.widgets.active.bg_stroke = Stroke::new(1.25, pal.accent);
+        v.widgets.active.fg_stroke = Stroke::new(1.0, pal.text_primary);
+        v.widgets.active.corner_radius = CornerRadius::same(3);
+
+        ui.add_sized(
+            size,
+            egui::DragValue::new(value)
+                .range(0.0..=1000.0)
+                .speed(0.1)
+                .fixed_decimals(1)
+                .custom_formatter(move |n, _| {
+                    if n < 0.05 {
+                        unlimited_label.to_string()
+                    } else {
+                        format_speed_limit_mbps(n)
+                    }
+                })
+                .custom_parser(|s| {
+                    let trimmed = s.trim();
+                    if trimmed.is_empty() {
+                        return Some(0.0);
+                    }
+                    let cleaned = trimmed
+                        .replace(',', ".")
+                        .replace("MB/s", "")
+                        .replace("mb/s", "")
+                        .replace("MB", "")
+                        .replace("mb", "")
+                        .trim()
+                        .to_string();
+                    cleaned.parse::<f64>().ok().map(|n| n.clamp(0.0, 1000.0))
+                }),
+        )
+    })
+    .inner
+}
+
+fn clear_limit_icon_button(ui: &mut egui::Ui, height: f32, pal: &Palette) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(28.0, height), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let pressed = response.is_pointer_button_down_on();
+        let (fill, border, fg) = if pressed {
+            (pal.primary_hover_bg, pal.primary_hover_bg, pal.primary_hover_fg)
+        } else if hovered {
+            (pal.surface_alt, pal.text_primary, pal.text_primary)
+        } else {
+            (Color32::TRANSPARENT, pal.hairline, pal.text_secondary)
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(3),
+            fill,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+        let c = rect.center();
+        let r = 4.0;
+        let stroke = Stroke::new(1.3, fg);
+        painter.line_segment([Pos2::new(c.x - r, c.y - r), Pos2::new(c.x + r, c.y + r)], stroke);
+        painter.line_segment([Pos2::new(c.x - r, c.y + r), Pos2::new(c.x + r, c.y - r)], stroke);
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
 }
 
 fn apply_dark_input_visuals(ui: &mut egui::Ui, pal: &Palette) {

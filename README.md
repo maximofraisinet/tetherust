@@ -15,6 +15,7 @@ Desktop download manager written in Rust on top of `wget`, built for large files
 - Validates a URL before downloading (`wget --spider -S`), shows total file size, filename, and whether the server supports resume, then asks for confirmation.
 - Runs `wget -c` in the background and keeps retrying on network/DNS drops without losing progress.
 - Supports serial (one at a time) or parallel downloads with a configurable concurrency limit.
+- Lets you set an optional per-download speed cap (`MB/s` via `wget --limit-rate`) when adding or live while downloading.
 - Lets you reorder queue priority, pause/resume individually or globally, and pick the destination folder per file.
 - Saves queue state to disk (`~/.local/share/tetherust/state.json`) so interrupted downloads resume after closing or rebooting.
 - Shows live `wget` output per download.

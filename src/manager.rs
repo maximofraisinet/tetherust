@@ -1,6 +1,6 @@
 use crate::model::{
     AppSettings, DownloadItem, DownloadStatus, ExecutionMode, PersistedState, ValidationResult,
-    now_epoch_ms,
+    format_speed_limit_mbps, normalize_speed_limit_mbps, now_epoch_ms, speed_limit_to_kib,
 };
 use crate::storage::{load_state, save_state};
 use crate::validator::{check_wget_available, sanitize_filename, validate_url};
@@ -78,6 +78,7 @@ impl DownloadManager {
         st.validation = ValidationState::Idle;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn add_confirmed_download(
         &self,
         url: String,
@@ -86,6 +87,7 @@ impl DownloadManager {
         total_bytes: Option<u64>,
         supports_resume: bool,
         insert_at_top: bool,
+        max_speed_mbps: Option<f64>,
     ) {
         let clean_name = sanitize_filename(&filename);
         let existing_bytes = fs::metadata(dest_dir.join(&clean_name))
@@ -107,6 +109,7 @@ impl DownloadManager {
             eta_secs: None,
             supports_resume,
             retry_attempts: 0,
+            max_speed_mbps: max_speed_mbps.and_then(normalize_speed_limit_mbps),
             status: DownloadStatus::Queued,
             logs: VecDeque::new(),
             show_logs: false,
@@ -123,7 +126,7 @@ impl DownloadManager {
 
     pub fn tick(&self) {
         let now = now_epoch_ms();
-        let mut to_launch: Vec<(u64, String, PathBuf, Option<u64>, u64)> = Vec::new();
+        let mut to_launch: Vec<(u64, String, PathBuf, Option<u64>, u64, Option<u64>)> = Vec::new();
         let mut should_save = false;
 
         {
@@ -170,6 +173,7 @@ impl DownloadManager {
                             item.dest_path(),
                             item.total_bytes,
                             timeout,
+                            speed_limit_to_kib(item.max_speed_mbps),
                         ));
                         available -= 1;
                         st.dirty = true;
@@ -183,8 +187,8 @@ impl DownloadManager {
             }
         }
 
-        for (id, url, dest_path, known_total, timeout) in to_launch {
-            self.launch_worker(id, url, dest_path, known_total, timeout);
+        for (id, url, dest_path, known_total, timeout, max_speed_kib) in to_launch {
+            self.launch_worker(id, url, dest_path, known_total, timeout, max_speed_kib);
         }
 
         if should_save {
@@ -199,11 +203,18 @@ impl DownloadManager {
         dest_path: PathBuf,
         known_total: Option<u64>,
         timeout: u64,
+        max_speed_kib: Option<u64>,
     ) {
         let state_arc = Arc::clone(&self.state);
         let workers_arc = Arc::clone(&self.workers);
 
-        let handle = spawn_wget_worker(url, dest_path, known_total, timeout, move |event| {
+        let handle = spawn_wget_worker(
+            url,
+            dest_path,
+            known_total,
+            timeout,
+            max_speed_kib,
+            move |event| {
             let mut st_guard = state_arc.lock().unwrap();
             let st = &mut *st_guard;
             let retry_delay_ms = st.settings.retry_delay_secs.max(3) * 1000;
@@ -395,6 +406,53 @@ impl DownloadManager {
         }
     }
 
+    /// Updates a download's per-item speed cap (in MB/s, `None` = unlimited).
+    /// If the download is currently active, seamlessly restarts `wget -c` with the new rate.
+    pub fn set_item_speed_limit(&self, id: u64, limit_mbps: Option<f64>) {
+        let normalized = limit_mbps.and_then(normalize_speed_limit_mbps);
+        let new_kib = speed_limit_to_kib(normalized);
+
+        let restart_info: Option<(String, PathBuf, Option<u64>, u64)> = {
+            let mut st = self.state.lock().unwrap();
+            let timeout = st.settings.timeout_secs;
+            let Some(item) = st.items.iter_mut().find(|i| i.id == id) else {
+                return;
+            };
+            if speed_limit_to_kib(item.max_speed_mbps) == new_kib {
+                return;
+            }
+            item.max_speed_mbps = normalized;
+            let was_active = item.status.is_active();
+            let info = if was_active {
+                let desc = normalized
+                    .map(format_speed_limit_mbps)
+                    .unwrap_or_else(|| "unlimited".to_string());
+                item.push_log(format!(
+                    "[tetherust] Speed limit updated to {desc} — resuming wget -c with new rate."
+                ));
+                item.speed_bps = 0.0;
+                item.eta_secs = None;
+                Some((
+                    item.url.clone(),
+                    item.dest_path(),
+                    item.total_bytes,
+                    timeout,
+                ))
+            } else {
+                None
+            };
+            st.dirty = true;
+            info
+        };
+
+        if let Some((url, dest_path, known_total, timeout)) = restart_info {
+            if let Some(old_worker) = self.workers.lock().unwrap().remove(&id) {
+                old_worker.stop_silently();
+            }
+            self.launch_worker(id, url, dest_path, known_total, timeout, new_kib);
+        }
+    }
+
     pub fn update_settings<F: FnOnce(&mut AppSettings)>(&self, f: F) {
         let mut st = self.state.lock().unwrap();
         f(&mut st.settings);
@@ -454,6 +512,7 @@ mod tests {
             eta_secs: None,
             supports_resume: true,
             retry_attempts: 0,
+            max_speed_mbps: None,
             status,
             logs: VecDeque::new(),
             show_logs: false,
@@ -490,5 +549,33 @@ mod tests {
         mgr.move_item(2, MoveDir::Up);
         let ids: Vec<u64> = mgr.state.lock().unwrap().items.iter().map(|i| i.id).collect();
         assert_eq!(ids, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn per_item_speed_limit_normalizes_and_updates() {
+        assert_eq!(normalize_speed_limit_mbps(0.0), None);
+        assert_eq!(normalize_speed_limit_mbps(-3.0), None);
+        assert_eq!(normalize_speed_limit_mbps(2.54), Some(2.5));
+        assert_eq!(speed_limit_to_kib(Some(2.5)), Some(2560));
+        assert_eq!(speed_limit_to_kib(None), None);
+
+        let mgr = DownloadManager {
+            state: Arc::new(Mutex::new(InnerState {
+                next_id: 2,
+                settings: AppSettings::default(),
+                items: vec![dummy_item(1, DownloadStatus::Paused)],
+                validation: ValidationState::Idle,
+                wget_version: Ok("GNU Wget".into()),
+                dirty: false,
+                last_notice: None,
+            })),
+            workers: Arc::new(Mutex::new(HashMap::new())),
+        };
+
+        mgr.set_item_speed_limit(1, Some(3.5));
+        assert_eq!(mgr.state.lock().unwrap().items[0].max_speed_mbps, Some(3.5));
+
+        mgr.set_item_speed_limit(1, Some(0.0));
+        assert_eq!(mgr.state.lock().unwrap().items[0].max_speed_mbps, None);
     }
 }

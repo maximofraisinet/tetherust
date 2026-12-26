@@ -102,6 +102,8 @@ pub struct DownloadItem {
     pub supports_resume: bool,
     #[serde(default)]
     pub retry_attempts: u32,
+    #[serde(default)]
+    pub max_speed_mbps: Option<f64>,
     pub status: DownloadStatus,
     #[serde(skip)]
     pub logs: VecDeque<String>,
@@ -213,6 +215,31 @@ pub fn format_speed(bps: f64) -> String {
         return "0 B/s".to_string();
     }
     format!("{}/s", format_bytes(bps as u64))
+}
+
+/// Normalizes a user-entered MB/s limit: values below 0.05 mean unlimited (`None`),
+/// otherwise clamped to `[0.1, 1000.0]` rounded to 0.1 MB/s.
+pub fn normalize_speed_limit_mbps(val: f64) -> Option<f64> {
+    if !val.is_finite() || val < 0.05 {
+        None
+    } else {
+        let clamped = val.clamp(0.1, 1000.0);
+        Some((clamped * 10.0).round() / 10.0)
+    }
+}
+
+/// Converts an optional MB/s speed limit to integer KiB/s for `wget --limit-rate=<N>k`.
+pub fn speed_limit_to_kib(mbps: Option<f64>) -> Option<u64> {
+    let v = mbps.and_then(normalize_speed_limit_mbps)?;
+    Some(((v * 1024.0).round() as u64).max(1))
+}
+
+pub fn format_speed_limit_mbps(mbps: f64) -> String {
+    if (mbps - mbps.round()).abs() < 0.05 {
+        format!("{:.0} MB/s", mbps)
+    } else {
+        format!("{:.1} MB/s", mbps)
+    }
 }
 
 pub fn format_duration(secs: u64) -> String {
